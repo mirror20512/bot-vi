@@ -198,4 +198,13 @@ console.log('RPC calls',rpcCalls,'\nTẤT CẢ ĐẠT')
   const us=G.users, ts=G.ts.dex; G.users={}; G.ts.dex=0; await M.refreshDex(); assert.equal(G.ts.dex,0,'chưa có chủ thì chưa tính là đã chấm'); G.users=us; G.ts.dex=ts;
   ws.close(); console.log('2.4 ĐẠT');
 }
+// --- 2.4.1: đặt mức báo 0$ thì vẫn không được báo số dư đứng yên, token rác hay bụi
+{ failFirst=false; const Q='0x'+'7d'.repeat(20), JUNK='0x'+'7e'.repeat(20); await M.command('/them '+Q+' VÍ KHÔNG',{}); console.log(await M.command('/min vitoi 0',{})); assert.equal(M.als.getStore().min.manual,0); M.drain();
+  const s5=new M.Scanner('eth'), go=async()=>{for(let i=0;i<4;i++)try{return await s5.cycle();}catch{}}; await go(); M.drain(); const mine=()=>M.drain().map(x=>strip(x.text)).filter(x=>x.includes('VÍ KHÔNG'));
+  let n=0; for(let i=0;i<4;i++){head+=3;await go();if(s5.fast)await s5.fast();n+=mine().length;} assert.equal(n,0,'đứng yên mà vẫn báo '+n+' tin');
+  tx(9201,head+1,POOL,JUNK,0,[tr(JUNK,POOL,Q,5000,18)]); tx(9202,head+1,POOL,USDC,0,[tr(USDC,POOL,Q,0.001,6)]); head+=3; await go(); assert.deepEqual(mine(),[],'rác và bụi người khác gửi vào');
+  setBal(Q,head+1,999.9999); head+=3; await go(); assert.deepEqual(mine(),[],'phí gas lẻ');
+  tx(9203,head+1,Q,POOL,0,[tr(USDC,Q,POOL,2,6)]); head+=3; await go(); let o=mine(); assert.equal(o.length,1,'2$ thật thì phải báo'); assert.match(o[0],/Đã gửi: 2\.00 USDC/);
+  setBal(Q,head+1,998.9999); head+=3; await go(); o=mine(); assert.equal(o.length,1); assert.match(o[0],/Đã gửi: 1\.00 ETH .*qua hợp đồng/); assert.doesNotMatch(o[0],/Giá: chưa có/);
+  console.log('2.4.1 ĐẠT'); }
 process.exit(0);

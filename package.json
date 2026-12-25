@@ -1,1 +1,1 @@
-{ "name": "wallet-watch-bot", "version": "2.4.0", "private": true, "type": "module", "engines": { "node": ">=22" }, "scripts": { "start": "node bot.mjs", "test": "node test/test.mjs --cmc && node test/smoke.mjs" } }
+{ "name": "wallet-watch-bot", "version": "2.4.1", "private": true, "type": "module", "engines": { "node": ">=22" }, "scripts": { "start": "node bot.mjs", "test": "node test/test.mjs --cmc && node test/smoke.mjs" } }

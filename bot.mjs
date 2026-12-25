@@ -584,7 +584,7 @@ export class Scanner {
     const prevB = this.balBlock, prev = this.bal; this.bal = cur; this.balBlock = block;
     if (first || !prevB || !px) return;
     const ch = [];
-    for (const [a, v] of cur) { const o = prev.get(a); if (o === undefined) continue; const u = Math.abs(Number(v - o)) / 1e18 * px; if (u >= minAll(a, this.ck)) ch.push({ a, o, v, u }); }
+    for (const [a, v] of cur) { const o = prev.get(a); if (o === undefined || o === v) continue; const u = Math.abs(Number(v - o)) / 1e18 * px; if (u >= Math.max(1, minAll(a, this.ck))) ch.push({ a, o, v, u }); }
     ch.sort((x, y) => y.u - x.u);
     for (const x of ch.slice(0, 40)) await this.find(ep, x, prevB, block);
   }
@@ -601,7 +601,7 @@ export class Scanner {
     const px = await nativePrice(this.ck), block = Number(await this.rpc.raw(ep, 'eth_blockNumber', [])) - 1; if (!px || block <= (this.fb || 0)) return a.length;
     const cur = new Map(); for (let i = 0; i < a.length; i += 1000) { const l = a.slice(i, i + 1000), v = await this.balAt(ep, l, block); l.forEach((x, k) => cur.set(x, v[k])); }
     const prev = this.fbal || new Map(), lo = this.fb; this.fbal = cur; this.fb = block;
-    for (const [x, v] of cur) { const o = prev.get(x); if (o === undefined || o === v) continue; const u = Math.abs(Number(v - o)) / 1e18 * px; if (u >= minAll(x, this.ck)) await this.find(ep, { a: x, o, v, u }, lo, block); }
+    for (const [x, v] of cur) { const o = prev.get(x); if (o === undefined || o === v) continue; const u = Math.abs(Number(v - o)) / 1e18 * px; if (u >= Math.max(1, minAll(x, this.ck))) await this.find(ep, { a: x, o, v, u }, lo, block); }
     return a.length;
   }
   async fastLoop() { for (;;) { let n = 0; try { n = await this.fast(); } catch (e) { this.fbal = null; } await sleep(5000 * net.f * Math.max(1, n / 200)); } }
@@ -625,7 +625,7 @@ export class Scanner {
   async internal(a, block, delta) { // hợp đồng (multisig, cầu nối...) chuyển coin gốc, không có giao dịch trực tiếp
     const k = 'int' + a + block; if (!W.has(a) || this.seen.has(k)) return; this.seen.set(k, 1);
     const amt = Number(delta) / 1e18, v = Math.abs(amt) * await nativePrice(this.ck);
-    if (v < minAll(a, this.ck)) return;
+    if (v < Math.max(1, minAll(a, this.ck))) return; // đứng yên hoặc phí gas lẻ, dù mức báo đặt 0$
     if (await this.nftIn(a, block)) return; // tiền từ mua bán NFT
     watchers(a, this.ck, w => v >= minFor(w, 'evm') && evOn(w, 'transfer') && this.send(w, amt > 0 ? '📥 NHẬN qua hợp đồng' : '📤 CHUYỂN ĐI qua hợp đồng', [`💵 ${num(Math.abs(amt))} ${this.c.nat} ≈ <b>${usd(v)}</b>`], v, null, { sym: this.c.nat, p: v / Math.abs(amt), nat: true }, block, `${amt > 0 ? 'Đã nhận' : 'Đã gửi'}: ${full2(Math.abs(amt))} ${this.c.nat} (~${usd(v)}) qua hợp đồng`)?.catch(e => log('Gửi báo:', e.message)));
   }
@@ -713,7 +713,7 @@ export class Scanner {
     const sum = l => l.reduce((s, x) => s + x.usd, 0), so = sum(outs), si = sum(ins);
     if (!ins.length && !outs.length) return;
     let value = Math.max(so, si); if (so && si && Math.max(so, si) > 5 * Math.min(so, si)) value = Math.min(so, si); // giá lệch vô lý -> lấy bên nhỏ
-    if (value < lim) return;
+    if (value < lim || (value < 0.01 && !own)) return; // mức báo 0$: token rác, bụi người lạ gửi vào vẫn bỏ
     if (this.ck === 'arb' && !(ins.length && outs.length)) { const l = outs.length ? outs : ins; if ([...l].sort((x, y) => y.usd - x.usd)[0].peer === HL_BRIDGE) { hlAct.set(a, { t: now(), on: true }); if (hlDup(a, !!outs.length, value)) return; } }
     return { tx, ins, outs, value, nft, own };
   }
@@ -1106,7 +1106,7 @@ export function menu(p = 'main') {
   if (p === 'st') {
     const ago = t => t ? `${Math.round((now() - t) / 60000)} phút trước` : 'chưa có';
     const done = S.coins.slice(0, me().n.proj).filter(c => S.coinWallets[c.key]).length, tot = Math.min(me().n.proj, S.coins.length);
-    return { t: `<b>🩺 TÌNH TRẠNG</b>\n\nHyperliquid: ${HL.up ? `🟢 nghe ${HL.subs} thị trường` : '🔴 đang nối lại'}${HL.err ? ` (${esc(HL.err)})` : ''}\nTop Hyperliquid: cập nhật ${ago(S.ts.hl)}\nSmart money DEX: cập nhật ${ago(S.ts.dex)}, ${Object.keys(S.dexPnl).length} ví đang chấm điểm\nDự án: đã dò ${done}/${tot} coin có contract EVM (${esc(S.coinSrc || '...')})\nTin đang chờ gửi: ${rt().q.length}\nBăng thông: khoảng ${Math.round(netMonth())} GB/tháng (giữ dưới ${NET_GB})${net.f > 1.05 ? `, đang giãn nhịp ${net.f.toFixed(1)} lần` : ''}\nBản 2.4.0. ⚡ = đang báo tức thì\n\n${Object.keys(CHAINS).map(k => { const s = scanners[k]; if (me().chainsOff.includes(k)) return `⬜ ${CHAINS[k].name}: tắt`; const ok = s?.okAt && now() - s.okAt < 180000; return `${ok ? s.natErr ? '🟡' : '🟢' : '🔴'} ${CHAINS[k].name}${ok ? (s.natErr ? ': chưa đọc được coin gốc' : s.took > 60000 ? `: ${Math.round(s.took / 1000)}s/vòng` : '') : ': ' + esc(redact(s?.err || '').slice(0, 60))}${ok && s.live?.up ? ' ⚡' : ''}${s?.lost ? ` (bỏ lỡ ${s.lost} giao dịch)` : ''}${s?.skipped ? ` (bỏ lỡ ${s.skipped} block)` : ''}`; }).join('\n')}`, k: [[b('🔄 Xem lại', 'p:st')], back] };
+    return { t: `<b>🩺 TÌNH TRẠNG</b>\n\nHyperliquid: ${HL.up ? `🟢 nghe ${HL.subs} thị trường` : '🔴 đang nối lại'}${HL.err ? ` (${esc(HL.err)})` : ''}\nTop Hyperliquid: cập nhật ${ago(S.ts.hl)}\nSmart money DEX: cập nhật ${ago(S.ts.dex)}, ${Object.keys(S.dexPnl).length} ví đang chấm điểm\nDự án: đã dò ${done}/${tot} coin có contract EVM (${esc(S.coinSrc || '...')})\nTin đang chờ gửi: ${rt().q.length}\nBăng thông: khoảng ${Math.round(netMonth())} GB/tháng (giữ dưới ${NET_GB})${net.f > 1.05 ? `, đang giãn nhịp ${net.f.toFixed(1)} lần` : ''}\nBản 2.4.1. ⚡ = đang báo tức thì\n\n${Object.keys(CHAINS).map(k => { const s = scanners[k]; if (me().chainsOff.includes(k)) return `⬜ ${CHAINS[k].name}: tắt`; const ok = s?.okAt && now() - s.okAt < 180000; return `${ok ? s.natErr ? '🟡' : '🟢' : '🔴'} ${CHAINS[k].name}${ok ? (s.natErr ? ': chưa đọc được coin gốc' : s.took > 60000 ? `: ${Math.round(s.took / 1000)}s/vòng` : '') : ': ' + esc(redact(s?.err || '').slice(0, 60))}${ok && s.live?.up ? ' ⚡' : ''}${s?.lost ? ` (bỏ lỡ ${s.lost} giao dịch)` : ''}${s?.skipped ? ` (bỏ lỡ ${s.skipped} block)` : ''}`; }).join('\n')}`, k: [[b('🔄 Xem lại', 'p:st')], back] };
   }
 }
 // ------------------------------------------- danh sách ví + chỉnh từng ví ---
