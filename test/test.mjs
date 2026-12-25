@@ -64,7 +64,7 @@ assert.equal(S.paused,false);
 // --- 2. quét EVM
 const out=[]; const realPush=Array.prototype.push; // đọc hàng đợi qua senderLoop: chạy main bớt vòng
 const sc=new M.Scanner('eth'); M.scanners.eth=sc;
-await assert.rejects(async()=>{await sc.cycle();head=1010;await sc.cycle();}); // publicnode từ chối -> đổi RPC
+await sc.cycle();head=1010;await sc.cycle(); assert(sc.rpc.eps[0].lu>Date.now()&&!sc.rpc.eps[0].until,'publicnode từ chối tra log -> đổi RPC ngay trong vòng quét, vẫn dùng được cho việc khác');
 failFirst=true; const run=async()=>{for(let i=0;i<4;i++)try{await sc.cycle();return;}catch(e){sc.err=e.stack}throw new Error('không quét được: '+sc.err+JSON.stringify(sc.rpc.eps));};
 await run();
 const q=()=>M.drain().map(x=>strip(x.text)); const step=async(n=3)=>{head+=n;await run();return q();};
@@ -219,4 +219,18 @@ console.log('RPC calls',rpcCalls,'\nTẤT CẢ ĐẠT')
   g=await M.updatePage(g.k[0][0].callback_data); assert.match(g.t,/Đang cài/); assert.equal(fs.readFileSync(U,'utf8'),sum); assert.match((await M.updatePage('up')).t,/Đang cập nhật/);
   assert.equal(M.updateResult(),null); fs.writeFileSync('ket-qua','111 xong 99.0.0\n'); assert.match(M.updateResult(),/Đã cập nhật/); assert.equal(M.updateResult(),null,'chỉ báo một lần'); fs.writeFileSync('ket-qua','112 tra-lai 99.0.0\n'); assert.match(M.updateResult(),/quay về/); fs.writeFileSync('ket-qua','113 loi sai-van-tay\n'); assert.match(M.updateResult(),/sai dấu vân tay/);
   assert.equal(JSON.parse(fs.readFileSync(new URL('../package.json',import.meta.url))).version,V); M.S.admin=own; globalThis.fetch=of; process.chdir(cwd); fs.rmSync(U,{force:true}); console.log('2.5 ĐẠT'); }
+// --- 2.5.1: máy chủ công cộng lỗi, chậm, giới hạn
+{ const of=globalThis.fetch, name=u=>new URL(u).hostname; failFirst=false; let mode={}, seen={}; const Q='0x'+'8a'.repeat(20); S.paused=false; await M.command('/them '+Q+' VÍ BNB',{}); await M.command('/min vitoi 10',{}); M.drain();
+  globalThis.fetch=async(u,q={})=>{ u=String(u); const b=q.body&&!u.includes('telegram')?JSON.parse(q.body):{}; if(!b.method||!/^https/.test(u)||u.includes('hyperliquid.xyz/info'))return of(u,q); const n=name(u), m=mode[n]||mode['*']; (seen[n]??={})[b.method]=(seen[n][b.method]||0)+1;
+    if(m==='429')return new Response('x',{status:429}); if(m==='chet')throw new Error('fetch failed'); if(b.method==='eth_chainId')return J({result:'0x38'}); if(m==='cham'&&b.method==='eth_blockNumber')return J({result:hx(head-900)});
+    if(n.startsWith('bsc-dataseed')&&b.method==='eth_getLogs')throw new Error('KHÔNG ĐƯỢC tra log ở máy lite'); if(b.method==='eth_getBlockByNumber'&&!b.params[1])return J({result:{transactions:[],timestamp:hx(Math.floor(1e9+Number(b.params[0])*0.4))}}); return of(u,q); };
+  const mine=()=>M.drain().map(x=>strip(x.text)).filter(x=>x.includes('VÍ BNB')); let id=9300; const send=async(sc)=>{const i=++id; tx(i,head+1,Q,POOL,0,[tr(USDC,Q,POOL,100+i,6)]); head+=9; await sc.cycle(); return mine().length;};
+  const mk=async()=>{const x=new M.Scanner('bsc'); await x.cycle(); M.drain(); return x;}; let b=await mk(); assert(Math.abs(b.rpc.bt-0.4)<0.01,'tự đo tốc độ block'); assert.equal(await send(b),1);
+  mode={'bsc-rpc.publicnode.com':'429','bsc.drpc.org':'chet'}; assert.equal(await send(b),1,'hai máy cũ cùng hỏng thì vẫn báo ngay trong vòng đó');
+  mode={'*':'429'}; await assert.rejects(b.cycle()); await assert.rejects(b.cycle()); assert(b.rpc.eps.every(e=>e.until<=Date.now()+121000),'nghỉ tối đa 2 phút'); mode={}; assert.equal(await send(b),1,'mạng hồi là chạy lại ngay, không phải chờ hết giờ nghỉ');
+  mode={}; b=await mk(); mode={'bsc-rpc.publicnode.com':'cham'}; assert.equal(await send(b),1,'máy tụt lại phía sau không được làm bot tưởng yên ắng'); assert.equal(b.skipped,0);
+  seen={}; mode={}; for(let i=0;i<8;i++){head+=2;await b.fast();} const used=Object.keys(seen).length; assert(used>=5,'việc nhẹ phải chia đều: '+used); assert(Math.max(...Object.values(seen).map(x=>x.eth_call||0))<=4);
+  // số dư cũ đã bị máy chủ xoá: vẫn phải báo theo số dư
+  setBal(Q,head+1,900); const g=globalThis.fetch, lo=head; head+=30; globalThis.fetch=async(u,q={})=>{const z=q.body&&!String(u).includes('telegram')?JSON.parse(q.body):{}; if(z.method==='eth_call'&&Number(z.params[1])<head-3)return J({error:{code:-32000,message:'missing trie node'}}); return g(u,q);};
+  await b.fast(); await new Promise(r=>setTimeout(r,16000)); const o=mine(); assert.equal(o.length,1); assert.match(o[0],/Đã gửi: 100\.00 BNB .*theo số dư ví/); globalThis.fetch=of; console.log('2.5.1 ĐẠT'); }
 process.exit(0);

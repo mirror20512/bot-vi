@@ -19,7 +19,7 @@ const OWNER_CODE = (ENV.OWNER_CODE || '').trim(); // mật khẩu nhận quyền
 const SHARED = ENV.SHARED_HOST === '1'; // chạy chung máy với trang arbitrage: nhường bớt lượt gọi API dùng chung IP
 const DATA_DIR = ENV.DATA_DIR || './data';
 const FILE = path.join(DATA_DIR, 'state.json');
-export const VERSION = '2.5.0';
+export const VERSION = '2.5.1';
 
 // ---------------------------------------------------------------- tiện ích ---
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -92,11 +92,11 @@ class LRU extends Map {
 }
 
 // ------------------------------------------------------- danh sách mạng EVM ---
-const PN = s => `https://${s}.publicnode.com`, DR = s => `https://${s}.drpc.org`;
+const PN = s => `https://${s}.publicnode.com`, DR = s => `https://${s}.drpc.org`, PK = s => `https://${s}.api.pocket.network`;
 export const CHAINS = {
   eth:    { id: 1, name: 'Ethereum', nat: 'ETH', cg: 'ethereum', bt: 12, rpc: [PN('ethereum-rpc'), DR('eth'), 'https://eth.merkle.io', 'https://rpc.mevblocker.io'], al: 'eth-mainnet', ll: 'ethereum', ds: 'ethereum', gt: 'eth', bs: 'eth.blockscout.com', ex: 'https://etherscan.io' },
-  bsc:    { id: 56, name: 'BNB Chain', nat: 'BNB', cg: 'binancecoin', bt: 0.45, rpc: [PN('bsc-rpc'), DR('bsc')], al: 'bnb-mainnet', ll: 'bsc', ds: 'bsc', gt: 'bsc', ex: 'https://bscscan.com' },
-  base:   { id: 8453, name: 'Base', nat: 'ETH', cg: 'ethereum', bt: 2, rpc: ['https://mainnet.base.org', PN('base-rpc'), DR('base')], al: 'base-mainnet', ll: 'base', ds: 'base', gt: 'base', bs: 'base.blockscout.com', ex: 'https://basescan.org' },
+  bsc:    { id: 56, name: 'BNB Chain', nat: 'BNB', cg: 'binancecoin', bt: 0.45, rpc: [PN('bsc-rpc'), DR('bsc'), PK('bsc'), 'https://public.1rpc.io/bnb', 'https://bsc.meowrpc.com', 'https://rpc-bsc.48.club', 'https://api.zan.top/bsc-mainnet', 'https://bsc-mainnet.gateway.tatum.io', 'https://bsc.rpc.blxrbdn.com'], lite: [1, 2, 3, 4].map(i => `https://bsc-dataseed${i}.bnbchain.org`), al: 'bnb-mainnet', ll: 'bsc', ds: 'bsc', gt: 'bsc', ex: 'https://bscscan.com' },
+  base:   { id: 8453, name: 'Base', nat: 'ETH', cg: 'ethereum', bt: 2, rpc: [PN('base-rpc'), 'https://mainnet.base.org', DR('base'), PK('base'), 'https://public.1rpc.io/base', 'https://base.meowrpc.com', 'https://api.zan.top/base-mainnet', 'https://base-mainnet.gateway.tatum.io', 'https://base.rpc.blxrbdn.com'], al: 'base-mainnet', ll: 'base', ds: 'base', gt: 'base', bs: 'base.blockscout.com', ex: 'https://basescan.org' },
   arb:    { id: 42161, name: 'Arbitrum', nat: 'ETH', cg: 'ethereum', bt: 0.25, rpc: ['https://arb1.arbitrum.io/rpc', PN('arbitrum-one-rpc'), DR('arbitrum')], al: 'arb-mainnet', ll: 'arbitrum', ds: 'arbitrum', gt: 'arbitrum', bs: 'arbitrum.blockscout.com', ex: 'https://arbiscan.io' },
   op:     { id: 10, name: 'Optimism', nat: 'ETH', cg: 'ethereum', bt: 2, rpc: ['https://mainnet.optimism.io', PN('optimism-rpc'), DR('optimism')], al: 'opt-mainnet', ll: 'optimism', ds: 'optimism', gt: 'optimism', bs: 'optimism.blockscout.com', ex: 'https://optimistic.etherscan.io' },
   poly:   { id: 137, name: 'Polygon', nat: 'POL', cg: 'polygon-ecosystem-token', bt: 2, rpc: [PN('polygon-bor-rpc'), DR('polygon')], al: 'polygon-mainnet', ll: 'polygon', ds: 'polygon', gt: 'polygon_pos', bs: 'polygon.blockscout.com', ex: 'https://polygonscan.com' },
@@ -111,7 +111,7 @@ export const CHAINS = {
   bera:   { id: 80094, name: 'Berachain', nat: 'BERA', cg: 'berachain-bera', bt: 2, rpc: ['https://rpc.berachain.com', PN('berachain-rpc'), DR('berachain')], al: 'berachain-mainnet', ll: 'berachain', ds: 'berachain', gt: 'berachain', ex: 'https://berascan.com', every: 40 },
   uni:    { id: 130, name: 'Unichain', nat: 'ETH', cg: 'ethereum', bt: 1, rpc: ['https://mainnet.unichain.org', PN('unichain-rpc'), DR('unichain')], al: 'unichain-mainnet', ll: 'unichain', ds: 'unichain', gt: 'unichain', bs: 'unichain.blockscout.com', ex: 'https://uniscan.xyz', every: 40 },
   world:  { id: 480, name: 'World Chain', nat: 'ETH', cg: 'ethereum', bt: 2, rpc: ['https://worldchain-mainnet.g.alchemy.com/public', DR('worldchain')], al: 'worldchain-mainnet', ll: 'wc', ds: 'worldchain', gt: 'world-chain', ex: 'https://worldscan.org', every: 60 },
-  blast:  { id: 81457, name: 'Blast', nat: 'ETH', cg: 'ethereum', bt: 2, rpc: ['https://rpc.blast.io', PN('blast-rpc'), DR('blast')], al: 'blast-mainnet', ll: 'blast', ds: 'blast', gt: 'blast', ex: 'https://blastscan.io', every: 60 },
+  blast:  { id: 81457, name: 'Blast', nat: 'ETH', cg: 'ethereum', bt: 2, rpc: [PK('blast'), 'https://rpc.blast.io', PN('blast-rpc'), DR('blast')], al: 'blast-mainnet', ll: 'blast', ds: 'blast', gt: 'blast', ex: 'https://blastscan.io', every: 60 },
   gno:    { id: 100, name: 'Gnosis', nat: 'xDAI', cg: 'xdai', bt: 5, rpc: ['https://rpc.gnosischain.com', PN('gnosis-rpc'), DR('gnosis')], al: 'gnosis-mainnet', ll: 'xdai', ds: 'gnosischain', gt: 'xdai', bs: 'gnosis.blockscout.com', ex: 'https://gnosisscan.io', every: 60 },
   celo:   { id: 42220, name: 'Celo', nat: 'CELO', cg: 'celo', bt: 1, rpc: ['https://forno.celo.org', DR('celo')], al: 'celo-mainnet', ll: 'celo', ds: 'celo', gt: 'celo', bs: 'celo.blockscout.com', ex: 'https://celoscan.io', every: 60 },
   pls:    { id: 369, name: 'PulseChain', nat: 'PLS', cg: 'pulsechain', bt: 10, rpc: ['https://rpc.pulsechain.com', PN('pulsechain-rpc')], ll: 'pulse', ds: 'pulsechain', gt: 'pulsechain', ex: 'https://ipfs.scan.pulsechain.com/#', every: 40 },
@@ -412,33 +412,51 @@ export function checkRpc(m, x) {
 }
 export const safeRpcUrl = u => { try { const x = new URL(u), h = x.hostname; return x.protocol === 'https:' && !x.username && !x.port && /[a-z]$/i.test(h) && h.includes('.') && !/(^|\.)(localhost|local|internal|lan|home|test|arpa)$/i.test(h); } catch { return false; } };
 export class Rpc {
+  // Mỗi máy chủ có hai mức nghỉ: until = hỏng hẳn (không trả lời, chặn), lu = chỉ không tra được log. Máy "lite" không bao giờ dùng để tra log
   constructor(ck) {
-    this.ck = ck; const c = CHAINS[ck];
-    const urls = [...(S.extraRpc[ck] || []), ...c.rpc];
-    this.eps = urls.map((u, i) => ({ u, range: 100, good: 0, tp: 1000, bad: 0, until: 0, pri: i }));
-    if (ALCHEMY && c.al) this.eps.push({ u: `https://${c.al}.g.alchemy.com/v2/${ALCHEMY}`, range: 10, tp: 1000, bad: 0, until: 0, pri: 99, al: true });
+    this.ck = ck; this.turn = 0; this.top = 0; this.topAt = 0; this.bt = CHAINS[ck].bt; const c = CHAINS[ck];
+    const ep = (u, pri, o) => ({ u, range: 200, good: 0, tp: 1000, bad: 0, until: 0, lbad: 0, lu: 0, pri, ...o });
+    this.eps = [...(S.extraRpc[ck] || []), ...c.rpc].map((u, i) => ep(u, i)).concat((c.lite || []).map((u, i) => ep(u, 50 + i, { lite: true })));
+    if (ALCHEMY && c.al) this.eps.push(ep(`https://${c.al}.g.alchemy.com/v2/${ALCHEMY}`, 99, { range: 10, al: true }));
   }
-  list() { const t = now(); return this.eps.filter(e => e.until < t && !e.dead).sort((a, b) => a.bad - b.bad || a.pri - b.pri); }
+  list(logs = false) {
+    const t = now(), w = e => (logs ? Math.max(e.until, e.lu) : e.until), all = this.eps.filter(e => !e.dead && !(logs && e.lite));
+    const ok = all.filter(e => w(e) < t).sort((a, b) => a.bad + (logs ? a.lbad : 0) - b.bad - (logs ? b.lbad : 0) || a.pri - b.pri);
+    return ok.length ? ok : all.sort((a, b) => w(a) - w(b)).slice(0, 2); // tất cả đang nghỉ thì vẫn thử hai máy sắp hết hạn nghỉ, không bỏ cuộc
+  }
+  rest(ep, ms) { if (now() - (ep.hit || 0) > 1000) { ep.bad++; ep.hit = now(); } ep.until = Math.max(ep.until, now() + Math.min(120000, ms * 2 ** Math.min(ep.bad, 5))); } // nhiều lượt gọi cùng hỏng một lúc chỉ tính một lần
   async raw(ep, method, params, timeout = 15000) {
     if (ep.al) await alLim();
     let j;
     try { j = await post(ep.u, { jsonrpc: '2.0', id: 1, method, params }, timeout); }
-    catch (e) { ep.bad++; ep.err = e.message; ep.until = now() + Math.min(600000, (e.status === 429 ? 20000 : 5000) * 2 ** Math.min(ep.bad, 7)); throw e; }
+    catch (e) { ep.err = e.message; if (method === 'eth_getLogs') this.noLogs(ep); else this.rest(ep, e.status === 429 ? 10000 : [401, 402, 403, 404].includes(e.status) ? 60000 : 3000); throw e; }
     if (j.error) { const e = new Error(String(j.error.message || JSON.stringify(j.error)).slice(0, 160)); e.rpc = true; ep.err = e.message; throw e; }
+    if (ep.bad && now() - (ep.hit || 0) > 60000) { ep.bad--; ep.hit = now(); }
     return checkRpc(method, j.result);
   }
+  noLogs(ep, ms = 8000) { ep.lbad++; ep.lu = now() + Math.min(600000, ms * 2 ** Math.min(ep.lbad, 5)); }
+  async check(ep) { if (ep.ok) return true; const id = await this.raw(ep, 'eth_chainId', []); if (Number(id) !== CHAINS[this.ck].id) { ep.dead = true; ep.err = 'sai mạng'; return false; } return ep.ok = true; }
+  // Độ cao block: máy nào tụt lại quá 90 giây so với máy nhanh nhất thì bỏ qua, không thì bot tưởng "không có gì mới"
+  async height(ep) {
+    const h = Number(await this.raw(ep, 'eth_blockNumber', [])), due = this.top + (now() - this.topAt) / 1000 / this.bt;
+    if (this.top && now() - this.topAt < 600000 && h < due - 90 / this.bt - 5) { ep.err = 'chậm hơn các máy khác'; ep.until = now() + 300000; throw new Error(ep.err); }
+    if (h > this.top || now() - this.topAt >= 600000) { this.top = h; this.topAt = now(); } return h;
+  }
   async pick() {
-    for (const ep of this.list()) try {
-      if (!ep.ok) { const id = await this.raw(ep, 'eth_chainId', []); if (Number(id) !== CHAINS[this.ck].id) { ep.dead = true; ep.err = 'sai mạng'; continue; } ep.ok = true; }
-      const head = Number(await this.raw(ep, 'eth_blockNumber', [])); return { ep, head };
-    } catch (e) { if (e.rpc) { ep.bad++; ep.until = now() + 30000; } }
+    for (const ep of this.list(true)) try { if (await this.check(ep)) return { ep, head: await this.height(ep) }; } catch (e) { this.err = e.message; if (e.rpc) this.rest(ep, 5000); }
+    return null;
+  }
+  // Việc nhẹ (số dư, độ cao block): xoay vòng các máy, tránh máy đang gánh việc tra log
+  async light(busy) {
+    const l = this.list().filter((e, i, a) => e !== busy || a.length === 1), k = l.length > 1 ? this.turn++ % l.length : 0;
+    for (const ep of [...l.slice(k), ...l.slice(0, k)].slice(0, 4)) try { if (await this.check(ep)) return { ep, head: await this.height(ep) }; } catch (e) { if (e.rpc) this.rest(ep, 5000); }
     return null;
   }
   // Gọi lần lượt các RPC cho tới khi có kết quả khác null
   async call(method, params, prefer) {
-    const l = this.list(); if (prefer && l.includes(prefer)) { l.splice(l.indexOf(prefer), 1); l.unshift(prefer); }
-    let last = null, got = false;
-    for (const ep of l) try { const r = await this.raw(ep, method, params); got = true; if (r !== null) return r; } catch (e) { last = e; }
+    const l = this.list(method === 'eth_getLogs'), i = l.indexOf(prefer); if (i > 0) { l.splice(i, 1); l.unshift(prefer); }
+    let last = null, got = 0;
+    for (const ep of l.slice(0, 6)) try { if (!await this.check(ep)) continue; const r = await this.raw(ep, method, params); if (r !== null) return r; if (++got >= 4) return null; } catch (e) { last = e; }
     if (got) return null; throw last || new Error('không còn RPC nào sống');
   }
 }
@@ -466,15 +484,15 @@ export function decCompact(ret, n) { if (typeof ret !== 'string' || ret.length !
 
 // ---------------------------------------------- nghe trực tiếp qua WebSocket ---
 // Mạng chính: máy chủ đẩy log của ví về ngay khi có block mới. Vòng quét bên dưới vẫn chạy song song làm lưới an toàn
-const LIVE = Object.fromEntries(['eth', 'bsc', 'base', 'arb', 'op', 'poly', 'avax'].map(k => [k, CHAINS[k].rpc.find(u => u.includes('publicnode')).replace('https:', 'wss:')]));
+const LIVE = Object.fromEntries(['eth', 'bsc', 'base', 'arb', 'op', 'poly', 'avax'].map(k => [k, ['publicnode', 'drpc'].map(n => CHAINS[k].rpc.find(u => u.includes(n)).replace('https:', 'wss:'))]));
 const RETRY = [1500, 4000, 8000, 15000, 30000, 60000], LIVE_MAX = 2000;
 export class Live {
-  constructor(sc) { this.sc = sc; this.url = LIVE[sc.ck]; this.up = 0; this.part = 400; this.jobs = new Map(); this.id = 0; }
+  constructor(sc) { this.sc = sc; this.urls = LIVE[sc.ck]; this.at = 0; this.up = 0; this.part = 400; this.jobs = new Map(); this.id = 0; }
   want() { const l = [...walletsOn(this.sc.ck)], p = l.filter(picked); return p.concat(l.filter(a => !picked(a))).slice(0, LIVE_MAX); }
-  async loop() { for (let f = 0; ; f++) { if (!this.want().length) { await sleep(3000); f = 0; continue; } const t = now(); await this.run(); if (now() - t > 120000) f = 0; await sleep(Math.min(300000, 2000 * 2 ** Math.min(f, 8))); } }
+  async loop() { for (let f = 0; ; f++) { if (!this.want().length) { await sleep(3000); f = 0; continue; } const t = now(); await this.run(); if (now() - t > 120000) f = 0; else this.at++; await sleep(Math.min(300000, 2000 * 2 ** Math.min(f, 8))); } }
   run() {
     return new Promise(res => {
-      const ws = new WebSocket(this.url), pend = new Map(); let done = false, seen = now(), key = '', subs = [], busy = false, tick;
+      const ws = new WebSocket(this.urls[this.at % this.urls.length]), pend = new Map(); let done = false, seen = now(), key = '', subs = [], busy = false, tick;
       const end = () => { if (done) return; done = true; clearInterval(tick); clearTimeout(open); this.up = 0; for (const p of pend.values()) p(null); try { ws.close(); } catch {} res(); };
       const open = setTimeout(end, 15000);
       const ask = (method, params) => new Promise(ok => { const id = ++this.id, t = setTimeout(() => { pend.delete(id); ok(null); }, 15000); pend.set(id, r => { clearTimeout(t); pend.delete(id); ok(r); }); const m = JSON.stringify({ jsonrpc: '2.0', id, method, params }); net.out += m.length; try { ws.send(m); } catch { end(); } });
@@ -513,7 +531,7 @@ export class Live {
 const picked = a => (W.get(a) || []).some(u => rt(u).W.get(a)?.g.some(g => g === 'manual' || g === 'founder'));
 export class Scanner {
   constructor(ck) { this.ck = ck; this.c = CHAINS[ck]; this.rpc = new Rpc(ck); this.last = 0; this.bal = new Map(); this.balBlock = 0; this.seen = new LRU(20000); this.okAt = 0; this.err = 'chưa quét'; this.skipped = 0; this.calls = 0; this.took = 0; this.lost = 0; this.wait = 0; this.live = null; }
-  every() { return (this.c.every || (this.c.id === 1 ? 15 : 20)) * 1000; }
+  every() { return (this.c.every || (this.live?.up >= walletsOn(this.ck).size ? 45 : 20)) * 1000; } // đang nghe trực tiếp đủ ví thì vòng quét chỉ còn là lưới an toàn
   async loop() {
     await sleep(Math.random() * 8000);
     for (;;) {
@@ -523,21 +541,30 @@ export class Scanner {
       await sleep(Math.max(1500, this.took - (now() - t)));
     }
   }
-  async cycle() {
-    const p = await this.rpc.pick(); if (!p) throw new Error('mọi RPC đang lỗi');
-    const { ep, head } = p, to = head - (this.c.bt < 1 ? 5 : 1);
+  async cycle() { // máy này hỏng thì đổi máy khác ngay trong vòng quét, không chờ vòng sau
+    let last; for (let i = 0; i < 4; i++) try { return await this.once(); } catch (e) { last = e; }
+    throw last;
+  }
+  // Nhiều mạng đã đổi tốc độ ra block (Base, BNB...) nên tự đo, không tin con số ghi sẵn
+  async pace(ep, head) {
+    if (now() - (this.paceAt || 0) < 6 * 36e5) return; this.paceAt = now() - 5.9 * 36e5;
+    try { const t = async n => Number((await this.rpc.raw(ep, 'eth_getBlockByNumber', [hex(n), false])).timestamp), n = 500, d = (await t(head - 2) - await t(head - 2 - n)) / n; if (d >= 0.02 && d <= 60) { this.rpc.bt = d; this.paceAt = now(); } } catch {}
+  }
+  async once() {
+    const p = await this.rpc.pick(); if (!p) throw new Error('mọi RPC đang lỗi: ' + (this.rpc.err || ''));
+    const { ep, head } = p; await this.pace(ep, head); const bt = this.rpc.bt, to = head - Math.max(1, Math.min(20, Math.ceil(2 / bt)));
     this.ep = ep; if (!this.last) { this.last = this.start = to; await this.balances(ep, to, true); return; }
     if (to <= this.last) return;
-    const maxBack = Math.ceil(600 / this.c.bt); // tối đa bù lại 10 phút
+    const maxBack = Math.ceil(600 / bt); // tối đa bù lại 10 phút
     if (to - this.last > maxBack) { this.skipped += to - this.last - maxBack; this.last = to - maxBack; this.balBlock = 0; }
     const mine = walletsOn(this.ck), jobs = new Map();
     // Mạng phụ: ví bot tự tìm mà không có đồng nào trên mạng đó thì bỏ qua cho nhẹ. Ví tự thêm và founder luôn được quét đủ
     const all = !this.c.every || this.c.noNat || this.natErr || !this.bal.size, addrs = all ? [...mine] : [...mine].filter(a => this.bal.get(a) !== 0n || picked(a));
-    let from = Math.max(1, Math.min(this.last, this.start || 0), this.last - Math.max(2, Math.ceil(30 / this.c.bt))); // quét chồng 30 giây: RPC công cộng gồm nhiều máy, máy chậm trả về rỗng mà không báo lỗi
+    let from = Math.max(1, Math.min(this.last, this.start || 0), this.last - Math.max(2, Math.ceil(30 / bt))); // quét chồng 30 giây: RPC công cộng gồm nhiều máy, máy chậm trả về rỗng mà không báo lỗi
     while (addrs.length && from <= to) {
       const end = Math.min(to, from + ep.range - 1);
       try {
-        const logs = await this.logs(ep, from, end, addrs); if (ep.range < 100 && ++ep.good >= 60) { ep.good = 0; ep.range = Math.min(100, ep.range * 2); }
+        const logs = await this.logs(ep, from, end, addrs); if (!ep.al && ep.range < 200 && ++ep.good >= 60) { ep.good = 0; ep.range = Math.min(200, ep.range * 2); }
         for (const l of logs) {
           if (l.topics?.length !== 3 || !l.data || l.data === '0x' || skipLog(this.c, lc(l.address))) continue;
           const v = BigInt(l.data.slice(0, 66)); if (!v) continue;
@@ -548,12 +575,12 @@ export class Scanner {
         }
         from = end + 1;
       } catch (e) {
-        if (ep.tp > 100 && (e.status === 413 || (e.rpc && /topic|param|payload|body|request size|too many addr/i.test(e.message)))) { ep.tp = Math.floor(ep.tp / 2); ep.until = 0; continue; }
-        if (e.rpc && !/rate|per (second|minute)|capacity|throttl|too many requests/i.test(e.message) && /range|limit|too (many|large)|exceed|more than|block/i.test(e.message) && ep.range > 5 && end > from) { ep.good = 0; ep.range = Math.max(5, Math.floor(Math.min(ep.range, end - from + 1) / 2)); continue; }
-        ep.bad++; ep.until = now() + Math.min(600000, 15000 * 2 ** Math.min(ep.bad, 6)); throw e; // vòng sau sẽ tự đổi sang RPC khác, từ đúng block đang dở
+        if (ep.tp > 100 && (e.status === 413 || (e.rpc && /topic|param|payload|body|request size|too many addr/i.test(e.message)))) { ep.tp = Math.floor(ep.tp / 2); ep.until = 0; ep.lu = 0; ep.lbad = 0; continue; }
+        if (e.rpc && !/rate|per (second|minute)|capacity|throttl|too many requests/i.test(e.message) && /range|limit|too (many|large)|exceed|more than|block/i.test(e.message) && ep.range > 5 && end > from) { ep.good = 0; ep.range = Math.max(5, Math.floor(Math.min(ep.range, end - from + 1) / 2)); if (ep.range < 10 && !ep.al && this.rpc.list(true).length > 1) { ep.range = 40; this.rpc.noLogs(ep, 60000); throw e; } continue; } // máy chỉ cho tra vài block một lần thì để dành
+        if (e.rpc) this.rpc.noLogs(ep); throw e;
       }
     }
-    ep.bad = Math.max(0, ep.bad - 1);
+    ep.lbad = 0;
     await this.balances(ep, to, false);
     this.last = to;
     await this.handle([...jobs.values()], ep);
@@ -577,7 +604,7 @@ export class Scanner {
   async balOld(ep, addrs, block) { if (addrs.length > 300) { const o = []; for (let i = 0; i < addrs.length; i += 300) o.push(...await this.balOld(ep, addrs.slice(i, i + 300), block)); return o; } return decBalances(await this.rpc.raw(ep, 'eth_call', [{ to: this.c.mc || MC3, data: encBalances(addrs, this.c.mc) }, hex(block)]), addrs.length); }
   // Chuyển ETH/BNB... không sinh log, nên so số dư hai lần quét rồi dò đúng block có thay đổi
   async balances(ep, block, first) {
-    if (this.c.noNat) return;
+    if (this.c.noNat) return; if (this.c.lite) { const p = await this.rpc.light(ep); if (p && p.head >= block) ep = p.ep; }
     const addrs = [...walletsOn(this.ck)], px = await nativePrice(this.ck); const cur = new Map();
     try { for (let i = 0; i < addrs.length; i += 1000) { this.calls++; const part = addrs.slice(i, i + 1000), v = await this.balAt(ep, part, block); part.forEach((a, k) => cur.set(a, v[k])); } }
     catch (e) { this.natErr = e.message; return; }
@@ -591,21 +618,21 @@ export class Scanner {
   }
   async find(ep, x, lo, hi, n = 0) {
     try { await this.locate(ep, x, lo, hi, n); } catch (e) {
-      if (n >= RETRY.length) { this.lost++; return log(this.ck, 'dò giao dịch coin gốc:', e.message); }
-      this.later(n, async () => this.find((await this.rpc.pick())?.ep || ep, x, lo, hi, n + 1));
+      if (n >= 3) { log(this.ck, 'không dò được giao dịch coin gốc, báo theo số dư:', e.message); return this.internal(x.a, hi, x.v - x.o, true).catch(() => { this.lost++; }); } // máy chủ đã xoá dữ liệu block cũ
+      this.later(n, async () => this.find((await this.rpc.light())?.ep || ep, x, lo, hi, n + 1));
     }
   }
   later(n, fn) { this.wait++; setTimeout(() => { this.wait--; fn().catch(e => log(this.ck, 'thử lại:', e.message)); }, RETRY[n]).unref(); }
   // Ví tự thêm và founder: xem số dư coin gốc dày hơn hẳn các ví khác
   async fast() {
-    const a = [...walletsOn(this.ck)].filter(picked), ep = this.ep; if (!a.length || !ep || this.c.noNat || ep.until > now()) return a.length;
-    const px = await nativePrice(this.ck), block = Number(await this.rpc.raw(ep, 'eth_blockNumber', [])) - 1; if (!px || block <= (this.fb || 0)) return a.length;
+    const a = [...walletsOn(this.ck)].filter(picked); if (!a.length || !this.ep || this.c.noNat) return a.length;
+    const px = await nativePrice(this.ck), p = await this.rpc.light(this.ep); if (!p || !px) return a.length; const ep = p.ep, block = p.head - 1; if (block <= (this.fb || 0)) return a.length;
     const cur = new Map(); for (let i = 0; i < a.length; i += 1000) { const l = a.slice(i, i + 1000), v = await this.balAt(ep, l, block); l.forEach((x, k) => cur.set(x, v[k])); }
     const prev = this.fbal || new Map(), lo = this.fb; this.fbal = cur; this.fb = block;
     for (const [x, v] of cur) { const o = prev.get(x); if (o === undefined || o === v) continue; const u = Math.abs(Number(v - o)) / 1e18 * px; if (u >= Math.max(1, minAll(x, this.ck))) await this.find(ep, { a: x, o, v, u }, lo, block); }
     return a.length;
   }
-  async fastLoop() { for (;;) { let n = 0; try { n = await this.fast(); } catch (e) { this.fbal = null; } await sleep(5000 * net.f * Math.max(1, n / 200)); } }
+  async fastLoop() { for (;;) { let n = 0; try { n = await this.fast(); } catch {} await sleep(8000 * net.f * Math.max(1, n / 200)); } }
   async locate(ep, x, lo, hi, n = 0) {
     let base = x.o;
     for (let round = 0; round < 3 && lo < hi; round++) {
@@ -623,12 +650,12 @@ export class Scanner {
       base = at; lo = h;
     }
   }
-  async internal(a, block, delta) { // hợp đồng (multisig, cầu nối...) chuyển coin gốc, không có giao dịch trực tiếp
+  async internal(a, block, delta, vague = false) { // hợp đồng (multisig, cầu nối...) chuyển coin gốc, không có giao dịch trực tiếp
     const k = 'int' + a + block; if (!W.has(a) || this.seen.has(k)) return; this.seen.set(k, 1);
     const amt = Number(delta) / 1e18, v = Math.abs(amt) * await nativePrice(this.ck);
     if (v < Math.max(1, minAll(a, this.ck))) return; // đứng yên hoặc phí gas lẻ, dù mức báo đặt 0$
-    if (await this.nftIn(a, block)) return; // tiền từ mua bán NFT
-    watchers(a, this.ck, w => v >= minFor(w, 'evm') && evOn(w, 'transfer') && this.send(w, amt > 0 ? '📥 NHẬN qua hợp đồng' : '📤 CHUYỂN ĐI qua hợp đồng', [`💵 ${num(Math.abs(amt))} ${this.c.nat} ≈ <b>${usd(v)}</b>`], v, null, { sym: this.c.nat, p: v / Math.abs(amt), nat: true }, block, `${amt > 0 ? 'Đã nhận' : 'Đã gửi'}: ${full2(Math.abs(amt))} ${this.c.nat} (~${usd(v)}) qua hợp đồng`)?.catch(e => log('Gửi báo:', e.message)));
+    if (!vague && await this.nftIn(a, block)) return; // tiền từ mua bán NFT
+    watchers(a, this.ck, w => v >= minFor(w, 'evm') && evOn(w, 'transfer') && this.send(w, `${amt > 0 ? '📥 NHẬN' : '📤 CHUYỂN ĐI'} ${vague ? '(theo số dư ví)' : 'qua hợp đồng'}`, [`💵 ${num(Math.abs(amt))} ${this.c.nat} ≈ <b>${usd(v)}</b>`], v, null, { sym: this.c.nat, p: v / Math.abs(amt), nat: true }, block, `${amt > 0 ? 'Đã nhận' : 'Đã gửi'}: ${full2(Math.abs(amt))} ${this.c.nat} (~${usd(v)}) ${vague ? '(theo số dư ví, chưa rõ giao dịch)' : 'qua hợp đồng'}`)?.catch(e => log('Gửi báo:', e.message)));
   }
   async nftIn(a, block) {
     const b = { fromBlock: hex(block), toBlock: hex(block) }, t = pad(a);
@@ -1107,7 +1134,7 @@ export function menu(p = 'main') {
   if (p === 'st') {
     const ago = t => t ? `${Math.round((now() - t) / 60000)} phút trước` : 'chưa có';
     const done = S.coins.slice(0, me().n.proj).filter(c => S.coinWallets[c.key]).length, tot = Math.min(me().n.proj, S.coins.length);
-    return { t: `<b>🩺 TÌNH TRẠNG</b>\n\nHyperliquid: ${HL.up ? `🟢 nghe ${HL.subs} thị trường` : '🔴 đang nối lại'}${HL.err ? ` (${esc(HL.err)})` : ''}\nTop Hyperliquid: cập nhật ${ago(S.ts.hl)}\nSmart money DEX: cập nhật ${ago(S.ts.dex)}, ${Object.keys(S.dexPnl).length} ví đang chấm điểm\nDự án: đã dò ${done}/${tot} coin có contract EVM (${esc(S.coinSrc || '...')})\nTin đang chờ gửi: ${rt().q.length}\nBăng thông: khoảng ${Math.round(netMonth())} GB/tháng (giữ dưới ${NET_GB})${net.f > 1.05 ? `, đang giãn nhịp ${net.f.toFixed(1)} lần` : ''}\nBản ${VERSION}. ⚡ = đang báo tức thì\n\n${Object.keys(CHAINS).map(k => { const s = scanners[k]; if (me().chainsOff.includes(k)) return `⬜ ${CHAINS[k].name}: tắt`; const ok = s?.okAt && now() - s.okAt < 180000; return `${ok ? s.natErr ? '🟡' : '🟢' : '🔴'} ${CHAINS[k].name}${ok ? (s.natErr ? ': chưa đọc được coin gốc' : s.took > 60000 ? `: ${Math.round(s.took / 1000)}s/vòng` : '') : ': ' + esc(redact(s?.err || '').slice(0, 60))}${ok && s.live?.up ? ' ⚡' : ''}${s?.lost ? ` (bỏ lỡ ${s.lost} giao dịch)` : ''}${s?.skipped ? ` (bỏ lỡ ${s.skipped} block)` : ''}`; }).join('\n')}`, k: [[b('🔄 Xem lại', 'p:st'), ...(isOwner() ? [b('⬆️ Cập nhật', 'up')] : [])], back] };
+    return { t: `<b>🩺 TÌNH TRẠNG</b>\n\nHyperliquid: ${HL.up ? `🟢 nghe ${HL.subs} thị trường` : '🔴 đang nối lại'}${HL.err ? ` (${esc(HL.err)})` : ''}\nTop Hyperliquid: cập nhật ${ago(S.ts.hl)}\nSmart money DEX: cập nhật ${ago(S.ts.dex)}, ${Object.keys(S.dexPnl).length} ví đang chấm điểm\nDự án: đã dò ${done}/${tot} coin có contract EVM (${esc(S.coinSrc || '...')})\nTin đang chờ gửi: ${rt().q.length}\nBăng thông: khoảng ${Math.round(netMonth())} GB/tháng (giữ dưới ${NET_GB})${net.f > 1.05 ? `, đang giãn nhịp ${net.f.toFixed(1)} lần` : ''}\nBản ${VERSION}. ⚡ = đang báo tức thì\n\n${Object.keys(CHAINS).map(k => { const s = scanners[k]; if (me().chainsOff.includes(k)) return `⬜ ${CHAINS[k].name}: tắt`; const ok = s?.okAt && now() - s.okAt < 180000; return `${ok ? s.natErr ? '🟡' : '🟢' : '🔴'} ${CHAINS[k].name}${ok ? (s.natErr ? ': chưa đọc được coin gốc' : s.took > 60000 ? `: ${Math.round(s.took / 1000)}s/vòng` : '') : ': ' + esc(redact(s?.err || '').slice(0, 90))}${s?.live?.up ? ' ⚡' : ''}${s?.lost ? ` (bỏ lỡ ${s.lost} giao dịch)` : ''}${s?.skipped ? ` (bỏ lỡ ${s.skipped} block)` : ''}`; }).join('\n')}`, k: [[b('🔄 Xem lại', 'p:st'), ...(isOwner() ? [b('⬆️ Cập nhật', 'up')] : [])], back] };
   }
 }
 // ------------------------------------------- danh sách ví + chỉnh từng ví ---

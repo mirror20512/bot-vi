@@ -1,3 +1,3 @@
-2.5.0
-096b9eabeb43eee17848ba95316cbafeaba6bedee969b23ae1e4ed708fcd7a3a
-Thêm nút Cập nhật.
+2.5.1
+54b5b9d03c791a3022677859b4608468c03d21016f4af0aadc8bf85bebdb5c8d
+Thêm máy chủ dự phòng cho BNB, Base, Blast. Máy này lỗi thì đổi máy khác ngay. Tự đo tốc độ block.
