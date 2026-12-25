@@ -1,0 +1,1317 @@
+// ============================================================================
+//  WALLET WATCH BOT - theo dõi ví smart money + ví dự án, báo về Telegram
+//  - Hyperliquid: mọi lệnh khớp (real-time), nạp/rút/chuyển/staking/vault
+//  - DEX + chuyển tiền + staking trên các mạng EVM
+//  Chỉ ĐỌC dữ liệu công khai. Không cần private key, không kết nối ví của bạn.
+//  Cần Node.js 22 trở lên. Không cần cài thêm thư viện nào.
+// ============================================================================
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { fileURLToPath } from 'node:url';
+
+const ENV = process.env;
+const TOKEN = (ENV.TELEGRAM_TOKEN || '').trim();
+const ALCHEMY = (ENV.ALCHEMY_KEY || '').trim();
+const BSKEY = (ENV.BLOCKSCOUT_KEY || '').trim();
+const OWNER_CODE = (ENV.OWNER_CODE || '').trim(); // mật khẩu nhận quyền chủ bot, dùng một lần
+const SHARED = ENV.SHARED_HOST === '1'; // chạy chung máy với trang arbitrage: nhường bớt lượt gọi API dùng chung IP
+const DATA_DIR = ENV.DATA_DIR || './data';
+const FILE = path.join(DATA_DIR, 'state.json');
+
+// ---------------------------------------------------------------- tiện ích ---
+export const sleep = ms => new Promise(r => setTimeout(r, ms));
+const now = () => Date.now();
+const lc = s => String(s || '').toLowerCase();
+const isAddr = s => /^0x[0-9a-fA-F]{40}$/.test(s || '');
+const hex = n => '0x' + BigInt(n).toString(16);
+const pad = a => '0x' + lc(a).replace('0x', '').padStart(64, '0');
+const unpad = t => '0x' + t.slice(-40).toLowerCase();
+const short = a => a.slice(0, 6) + '…' + a.slice(-4);
+const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+// Tên token và nhãn ví do người lạ đặt: bỏ link, @tên, dấu chấm kiểu tên miền để không thành link lừa đảo trong tin nhắn
+const cleanSym = s => (/^(USDC|USDT|DAI|WETH|WBTC|BTC|ETH)\.(e|b|bnb)$/i.test(s) ? String(s) : String(s ?? '?').replace(/\./g, '')).replace(/[^\p{L}\p{N}.$+\-₮]/gu, '').slice(0, 16) || '?';
+export const cleanLabel = s => String(s ?? '').replace(/https?:\/\/\S*/gi, '').replace(/[@\u0000-\u001f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, '').replace(/\.(?!eth\b)(?=[\p{L}\p{N}])/giu, ' ').replace(/\/+/g, ' ').trim().slice(0, 40);
+// Che token và API key khỏi mọi nhật ký, thông báo lỗi
+const SECRETS = [TOKEN, ALCHEMY, BSKEY, OWNER_CODE].filter(x => x.length > 5);
+export const redact = t => { let x = String(t); for (const k of SECRETS) x = x.split(k).join('***'); return x.replace(/\d{6,}:[A-Za-z0-9_-]{30,}/g, '***'); };
+const log = (...a) => console.log(new Date().toISOString().slice(5, 19), ...a.map(x => typeof x === 'number' ? x : redact(x)));
+export const usd = n => {
+  const a = Math.abs(n), s = n < 0 ? '-' : '';
+  if (a >= 1e12) return `${s}$${(a / 1e12).toFixed(2)}T`;
+  if (a >= 1e9) return `${s}$${(a / 1e9).toFixed(2)}B`;
+  if (a >= 1e6) return `${s}$${(a / 1e6).toFixed(2)}M`;
+  if (a >= 1e3) return `${s}$${(a / 1e3).toFixed(1)}K`;
+  return `${s}$${a.toFixed(a < 10 ? 2 : 0)}`;
+};
+export const num = n => {
+  const a = Math.abs(n);
+  if (a >= 1e9) return (n / 1e9).toFixed(2) + 'B';
+  if (a >= 1e6) return (n / 1e6).toFixed(2) + 'M';
+  if (a >= 1e4) return (n / 1e3).toFixed(1) + 'K';
+  if (a >= 1) return n.toLocaleString('en-US', { maximumFractionDigits: 2 });
+  return a === 0 ? '0' : Number(n.toPrecision(4)).toString();
+};
+const full2 = n => (n >= 1e6 ? num(n) : n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: n < 1 ? 6 : 2 }));
+const price = p => p >= 1 ? '$' + p.toLocaleString('en-US', { maximumFractionDigits: p > 100 ? 1 : 3 }) : '$' + Number(p.toPrecision(4)).toFixed(12).replace(/0+$/, '');
+const clock = (t = now()) => new Date(t).toLocaleTimeString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour12: false });
+
+// Băng thông: máy chủ tính tiền khi vượt gói, nên bot tự đếm và tự giãn nhịp để không vượt NET_GB mỗi tháng
+export const net = { in: 0, out: 0, log: [[Date.now(), 0, 0]], f: 1 };
+const NET_GB = Number(ENV.NET_GB) || 800;
+export const netRate = () => { const a = net.log[0], sec = Math.max(60, (now() - a[0]) / 1000); return Math.max(net.in - a[1], net.out - a[2]) / sec; }; // byte/giây, chiều lớn hơn
+export const netMonth = () => netRate() * 2.63e6 / 1e9; // GB/tháng
+export function netTick() { net.log.push([now(), net.in, net.out]); while (net.log.length > 11) net.log.shift(); const over = netMonth() / NET_GB; net.f = over > 1 ? Math.min(12, net.f * Math.min(1.5, over)) : over < 0.8 ? Math.max(1, net.f * 0.93) : net.f; }
+const MAX_BODY = 30e6; // máy chủ lạ trả về gói quá lớn thì cắt, tránh bị làm tràn bộ nhớ
+async function http(url, opt = {}, timeout = 20000) {
+  net.out += 700 + url.length + (opt.body?.length || 0); net.in += 600;
+  const r = await fetch(url, { ...opt, signal: AbortSignal.timeout(timeout), headers: { accept: 'application/json', 'user-agent': 'Mozilla/5.0 wallet-watch', ...(opt.headers || {}) } });
+  if (!r.ok) { r.body?.cancel().catch(() => {}); const e = new Error(`HTTP ${r.status}`); e.status = r.status; throw e; }
+  const parts = []; let n = 0;
+  for await (const c of r.body) { n += c.length; if (n > MAX_BODY) throw new Error('dữ liệu trả về quá lớn'); parts.push(c); }
+  net.in += r.headers.get('content-encoding') ? n / 3 : n;
+  return JSON.parse(Buffer.concat(parts).toString('utf8'));
+}
+const post = (url, body, timeout) => http(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }, timeout);
+async function retry(fn, n = 3, wait = 2000) {
+  for (let i = 0; ; i++) try { return await fn(); } catch (e) { if (i >= n - 1) throw e; await sleep(wait * 2 ** i); }
+}
+// Giới hạn tốc độ gọi API: mỗi `cost` điểm, tối đa `perMin` điểm một phút
+export function limiter(perMin) {
+  let next = 0;
+  return async (cost = 1) => {
+    const t = Math.max(now(), next); next = t + cost * 60000 / perMin;
+    if (t > now()) await sleep(t - now());
+  };
+}
+class LRU extends Map {
+  constructor(max) { super(); this.max = max; }
+  set(k, v) { super.delete(k); super.set(k, v); if (this.size > this.max) super.delete(this.keys().next().value); return this; }
+}
+
+// ------------------------------------------------------- danh sách mạng EVM ---
+const PN = s => `https://${s}.publicnode.com`, DR = s => `https://${s}.drpc.org`;
+export const CHAINS = {
+  eth:    { id: 1, name: 'Ethereum', nat: 'ETH', cg: 'ethereum', bt: 12, rpc: [PN('ethereum-rpc'), DR('eth'), 'https://eth.merkle.io', 'https://rpc.mevblocker.io'], al: 'eth-mainnet', ll: 'ethereum', ds: 'ethereum', gt: 'eth', bs: 'eth.blockscout.com', ex: 'https://etherscan.io' },
+  bsc:    { id: 56, name: 'BNB Chain', nat: 'BNB', cg: 'binancecoin', bt: 0.45, rpc: [PN('bsc-rpc'), DR('bsc')], al: 'bnb-mainnet', ll: 'bsc', ds: 'bsc', gt: 'bsc', ex: 'https://bscscan.com' },
+  base:   { id: 8453, name: 'Base', nat: 'ETH', cg: 'ethereum', bt: 2, rpc: ['https://mainnet.base.org', PN('base-rpc'), DR('base')], al: 'base-mainnet', ll: 'base', ds: 'base', gt: 'base', bs: 'base.blockscout.com', ex: 'https://basescan.org' },
+  arb:    { id: 42161, name: 'Arbitrum', nat: 'ETH', cg: 'ethereum', bt: 0.25, rpc: ['https://arb1.arbitrum.io/rpc', PN('arbitrum-one-rpc'), DR('arbitrum')], al: 'arb-mainnet', ll: 'arbitrum', ds: 'arbitrum', gt: 'arbitrum', bs: 'arbitrum.blockscout.com', ex: 'https://arbiscan.io' },
+  op:     { id: 10, name: 'Optimism', nat: 'ETH', cg: 'ethereum', bt: 2, rpc: ['https://mainnet.optimism.io', PN('optimism-rpc'), DR('optimism')], al: 'opt-mainnet', ll: 'optimism', ds: 'optimism', gt: 'optimism', bs: 'optimism.blockscout.com', ex: 'https://optimistic.etherscan.io' },
+  poly:   { id: 137, name: 'Polygon', nat: 'POL', cg: 'polygon-ecosystem-token', bt: 2, rpc: [PN('polygon-bor-rpc'), DR('polygon')], al: 'polygon-mainnet', ll: 'polygon', ds: 'polygon', gt: 'polygon_pos', bs: 'polygon.blockscout.com', ex: 'https://polygonscan.com' },
+  avax:   { id: 43114, name: 'Avalanche', nat: 'AVAX', cg: 'avalanche-2', bt: 1.5, rpc: ['https://api.avax.network/ext/bc/C/rpc', PN('avalanche-c-chain-rpc'), DR('avalanche')], al: 'avax-mainnet', ll: 'avax', ds: 'avalanche', gt: 'avax', ex: 'https://snowtrace.io' },
+  hyper:  { id: 999, name: 'HyperEVM', nat: 'HYPE', cg: 'hyperliquid', bt: 1, rpc: ['https://rpc.hyperliquid.xyz/evm', DR('hyperliquid')], al: 'hyperliquid-mainnet', ll: 'hyperliquid', ds: 'hyperevm', gt: 'hyperevm', ex: 'https://hyperevmscan.io', every: 40 },
+  rbh:    { id: 4663, name: 'Robinhood Chain', nat: 'ETH', cg: 'ethereum', bt: 0.1, rpc: ['https://rpc.mainnet.chain.robinhood.com', DR('robinhood')], al: 'robinhood-mainnet', ll: 'robinhood', ds: 'robinhood', gt: 'robinhood', bs: 'robinhoodchain.blockscout.com', ex: 'https://robinhoodchain.blockscout.com', every: 40 },
+  monad:  { id: 143, name: 'Monad', nat: 'MON', cg: 'monad', bt: 0.4, rpc: ['https://rpc.monad.xyz', DR('monad-mainnet')], al: 'monad-mainnet', ll: 'monad', ds: 'monad', gt: 'monad', ex: 'https://monadscan.com', every: 40 },
+  linea:  { id: 59144, name: 'Linea', nat: 'ETH', cg: 'ethereum', bt: 2, rpc: ['https://rpc.linea.build', PN('linea-rpc'), DR('linea')], al: 'linea-mainnet', ll: 'linea', ds: 'linea', gt: 'linea', ex: 'https://lineascan.build', every: 40 },
+  scroll: { id: 534352, name: 'Scroll', nat: 'ETH', cg: 'ethereum', bt: 3, rpc: ['https://rpc.scroll.io', PN('scroll-rpc'), DR('scroll')], al: 'scroll-mainnet', ll: 'scroll', ds: 'scroll', gt: 'scroll', bs: 'scroll.blockscout.com', ex: 'https://scrollscan.com', every: 40 },
+  mantle: { id: 5000, name: 'Mantle', nat: 'MNT', cg: 'mantle', bt: 2, rpc: ['https://rpc.mantle.xyz', PN('mantle-rpc'), DR('mantle')], al: 'mantle-mainnet', ll: 'mantle', ds: 'mantle', gt: 'mantle', ex: 'https://mantlescan.xyz', every: 40 },
+  sonic:  { id: 146, name: 'Sonic', nat: 'S', cg: 'sonic-3', bt: 0.6, rpc: ['https://rpc.soniclabs.com', PN('sonic-rpc'), DR('sonic')], al: 'sonic-mainnet', ll: 'sonic', ds: 'sonic', gt: 'sonic', ex: 'https://sonicscan.org', every: 40 },
+  bera:   { id: 80094, name: 'Berachain', nat: 'BERA', cg: 'berachain-bera', bt: 2, rpc: ['https://rpc.berachain.com', PN('berachain-rpc'), DR('berachain')], al: 'berachain-mainnet', ll: 'berachain', ds: 'berachain', gt: 'berachain', ex: 'https://berascan.com', every: 40 },
+  uni:    { id: 130, name: 'Unichain', nat: 'ETH', cg: 'ethereum', bt: 1, rpc: ['https://mainnet.unichain.org', PN('unichain-rpc'), DR('unichain')], al: 'unichain-mainnet', ll: 'unichain', ds: 'unichain', gt: 'unichain', bs: 'unichain.blockscout.com', ex: 'https://uniscan.xyz', every: 40 },
+  world:  { id: 480, name: 'World Chain', nat: 'ETH', cg: 'ethereum', bt: 2, rpc: ['https://worldchain-mainnet.g.alchemy.com/public', DR('worldchain')], al: 'worldchain-mainnet', ll: 'wc', ds: 'worldchain', gt: 'world-chain', ex: 'https://worldscan.org', every: 60 },
+  blast:  { id: 81457, name: 'Blast', nat: 'ETH', cg: 'ethereum', bt: 2, rpc: ['https://rpc.blast.io', PN('blast-rpc'), DR('blast')], al: 'blast-mainnet', ll: 'blast', ds: 'blast', gt: 'blast', ex: 'https://blastscan.io', every: 60 },
+  gno:    { id: 100, name: 'Gnosis', nat: 'xDAI', cg: 'xdai', bt: 5, rpc: ['https://rpc.gnosischain.com', PN('gnosis-rpc'), DR('gnosis')], al: 'gnosis-mainnet', ll: 'xdai', ds: 'gnosischain', gt: 'xdai', bs: 'gnosis.blockscout.com', ex: 'https://gnosisscan.io', every: 60 },
+  celo:   { id: 42220, name: 'Celo', nat: 'CELO', cg: 'celo', bt: 1, rpc: ['https://forno.celo.org', DR('celo')], al: 'celo-mainnet', ll: 'celo', ds: 'celo', gt: 'celo', bs: 'celo.blockscout.com', ex: 'https://celoscan.io', every: 60 },
+  pls:    { id: 369, name: 'PulseChain', nat: 'PLS', cg: 'pulsechain', bt: 10, rpc: ['https://rpc.pulsechain.com', PN('pulsechain-rpc')], ll: 'pulse', ds: 'pulsechain', gt: 'pulsechain', ex: 'https://ipfs.scan.pulsechain.com/#', every: 40 },
+  zks:    { id: 324, name: 'zkSync', nat: 'ETH', cg: 'ethereum', bt: 1, rpc: ['https://mainnet.era.zksync.io', DR('zksync')], al: 'zksync-mainnet', ll: 'era', ds: 'zksync', gt: 'zksync', ex: 'https://explorer.zksync.io', mc: '0xF9cda624FBC7e059355ce98a31693d299FACd963', every: 40 },
+  opbnb:  { id: 204, name: 'opBNB', nat: 'BNB', cg: 'binancecoin', bt: 0.5, rpc: ['https://opbnb-mainnet-rpc.bnbchain.org', PN('opbnb-rpc'), DR('opbnb')], al: 'opbnb-mainnet', ll: 'op_bnb', ds: 'opbnb', gt: 'opbnb', ex: 'https://opbnb.bscscan.com', every: 40 },
+  abst:   { id: 2741, name: 'Abstract', nat: 'ETH', cg: 'ethereum', bt: 1, rpc: ['https://api.mainnet.abs.xyz', DR('abstract')], al: 'abstract-mainnet', ll: 'abstract', ds: 'abstract', gt: 'abstract', ex: 'https://abscan.org', mc: '0xAa4De41dba0Ca5dCBb288b7cC6b708F3aaC759E7', every: 40 },
+  ink:    { id: 57073, name: 'Ink', nat: 'ETH', cg: 'ethereum', bt: 1, rpc: ['https://rpc-gel.inkonchain.com', 'https://rpc-qnd.inkonchain.com', DR('ink')], al: 'ink-mainnet', ll: 'ink', ds: 'ink', gt: 'ink', bs: 'explorer.inkonchain.com', ex: 'https://explorer.inkonchain.com', every: 40 },
+  plasma: { id: 9745, name: 'Plasma', nat: 'XPL', cg: 'plasma', bt: 1, rpc: ['https://rpc.plasma.to', DR('plasma')], al: 'plasma-mainnet', ll: 'plasma', ds: 'plasma', gt: 'plasma', ex: 'https://plasmascan.to', every: 40 },
+  mega:   { id: 4326, name: 'MegaETH', nat: 'ETH', cg: 'ethereum', bt: 1, rpc: ['https://mainnet.megaeth.com/rpc', DR('megaeth')], al: 'megaeth-mainnet', ll: 'megaeth', ds: 'megaeth', gt: 'megaeth', ex: 'https://mega.etherscan.io', every: 40 },
+  // Stable và Arc dùng stablecoin làm coin gốc, cùng một khoản tiền hiện hai lần (coin gốc + ERC-20)
+  stable: { id: 988, name: 'Stable', nat: 'USDT0', cg: 'tether', bt: 0.7, rpc: ['https://rpc.stable.xyz', DR('stable')], al: 'stable-mainnet', ll: 'stable', ds: 'stable', gt: 'stable', ex: 'https://stablescan.xyz', dual: true, every: 40 },
+  arc:    { id: 5042, name: 'Arc', nat: 'USDC', cg: 'usd-coin', bt: 0.5, rpc: ['https://rpc.mainnet.arc.io', 'https://rpc.drpc.mainnet.arc.io', 'https://rpc.quicknode.mainnet.arc.io', DR('arc')], al: 'arc-mainnet', ll: 'arc', ds: 'arc', gt: 'arc', ex: 'https://explorer.arc.io', noNat: true, skip: ['0x3600000000000000000000000000000000000000'], fix: { ['0x' + 'f'.repeat(39) + 'e']: { p: 1, sym: 'USDC', dec: 18, liq: Infinity, mc: 0 } }, every: 40 },
+};
+const TAG = { eth: 'ETH', bsc: 'BNB', base: 'BASE', arb: 'ARB', op: 'OP', poly: 'Polygon', avax: 'AVAX', hyper: 'HYPE-EVM', rbh: 'ROBINHOOD', monad: 'MON', linea: 'LINEA', scroll: 'SCROLL', mantle: 'MNT', sonic: 'SONIC', bera: 'BERA', uni: 'UNI', world: 'WORLD', blast: 'BLAST', gno: 'GNOSIS', celo: 'CELO', pls: 'PLS', zks: 'ZKS', opbnb: 'OPBNB', abst: 'ABST', ink: 'INK', plasma: 'PLASMA', mega: 'MEGAETH', stable: 'STABLE', arc: 'ARC' };
+const ZK_ETH = '0x000000000000000000000000000000000000800a'; // zkSync/Abstract: ETH cũng sinh log Transfer
+const skipLog = (c, a) => a === ZK_ETH || c.skip?.includes(a);
+// Tên nền tảng của CoinMarketCap / CoinGecko -> mạng của bot
+const PLATFORM = [[/^ethereum$/i, 'eth'], [/^opbnb/i, 'opbnb'], [/bnb|binance-smart/i, 'bsc'], [/^base$/i, 'base'], [/^arbitrum(-one)?$/i, 'arb'], [/optimis/i, 'op'], [/polygon/i, 'poly'], [/avalanche/i, 'avax'],
+  [/hyperevm|^hyperliquid$/i, 'hyper'], [/robinhood/i, 'rbh'], [/^monad$/i, 'monad'], [/^linea$/i, 'linea'], [/^scroll$/i, 'scroll'], [/^mantle$/i, 'mantle'], [/^sonic$/i, 'sonic'], [/berachain/i, 'bera'],
+  [/unichain/i, 'uni'], [/world ?-?chain/i, 'world'], [/^blast$/i, 'blast'], [/^(gnosis|xdai)/i, 'gno'], [/^celo$/i, 'celo'], [/pulse ?chain/i, 'pls'], [/^zksync/i, 'zks'], [/^abstract$/i, 'abst'], [/^ink$/i, 'ink'], [/^plasma$/i, 'plasma'], [/^megaeth$/i, 'mega'], [/^stable$/i, 'stable'], [/^arc$/i, 'arc']];
+export const platformKey = p => { for (const n of [p?.name, p?.slug, p]) if (typeof n === 'string') for (const [re, k] of PLATFORM) if (re.test(n.trim())) return k; return null; };
+
+// ------------------------------------------------------------- nhãn có sẵn ---
+const CEX = Object.fromEntries(Object.entries({
+  '0x28c6c06298d514db089934071355e5743bf21d60': 'Binance', '0x21a31ee1afc51d94c2efccaa2092ad1028285549': 'Binance', '0xdfd5293d8e347dfe59e90efd55b2956a1343963d': 'Binance',
+  '0xf977814e90da44bfa03b6295a0616a897441acec': 'Binance', '0xbe0eb53f46cd790cd13851d5eff43d12404d33e8': 'Binance',
+  '0x71660c4005ba85c37ccec55d0c4493e66fe775d3': 'Coinbase', '0x503828976d22510aad0201ac7ec88293211d23da': 'Coinbase', '0xa9d1e08c7793af67e9d92fe308d5697fb81d3e43': 'Coinbase',
+  '0x267be1c1d684f78cb4f6a176c4911b741e4ffdc0': 'Kraken', '0x0a869d79a7052c7f1b55a8ebabbea3420f0d1e13': 'Kraken',
+  '0x6cc5f688a315f3dc28a7781717a9a798a59fda7b': 'OKX', '0xf89d7b9c864f589bbf53a82105107622b35eaa40': 'Bybit',
+  '0x0d0707963952f2fba59dd06f2b425ace40b492fe': 'Gate', '0xd6216fc19db775df9774a6e33526131da7d19a2c': 'KuCoin', '0x6262998ced04146fa42253a5c0af90ca02dfd2a3': 'Crypto.com',
+}).map(([a, n]) => [a, 'Sàn ' + n]));
+const CEX_RE = /binance|coinbase|kraken|okx|okex|bybit|kucoin|gate\.?io|bitget|upbit|bithumb|crypto\.com|bitfinex|mexc|htx|huobi|robinhood|gemini|bitstamp|exchange|hot ?wallet|cold ?wallet/i;
+const HL_BRIDGE = '0x2df1c51e09aecf9cacb7bc98cb1742757f163df7';
+const FOUNDERS = [
+  { a: '0xd8da6bf26964af9d7eed9e03e53415d37aa96045', label: 'Vitalik Buterin (ETH)' },
+  { a: '0x176f3dab24a159341c0509bb36b833e7fdd0a132', label: 'Justin Sun (TRX)' },
+  { a: '0x5be9a4959308a0d0c7bc0870e319314d8d957dbb', label: 'World Liberty Fi (WLFI)' },
+];
+// NFT: không theo dõi. Riêng NFT đại diện vị thế thanh khoản (Uniswap v3/v4...) vẫn tính là gửi LP
+const T_1155 = ['0xc3d58168c5ae7397731d063d5bbf3d657854427343f4c083240f7aacaa2d0f62', '0x4a39dc06d4c0dbc64b70af90fd698a233a518aa5d07e595d983b8c0526c8f7fb'];
+const T_LP = new Set(['0x3067048beee31b25b2f1681f88dac838c8bba36af25bfb2b7cf7473a5847e35f', '0xf208f4912782fd25c7f114ca3723a2d5dd6f3bcc3ac8db5af63baa85f711d5ec', '0x7a53080ba414158be7ec69b987b5fb7d07dee101fe85488f0853ae16239d0bde']);
+const ZERO = '0x' + '0'.repeat(40);
+const STABLE = new Set('USDC USDT USDT0 USD₮0 USD₮ DAI USDE USDS FDUSD USD1 PYUSD USDBC USDC.E USDT.E BUSD FRAX USDG USDH USDB CUSD TUSD CRVUSD GHO RLUSD USDAI'.split(' '));
+const NATIVE = new Set('ETH WETH BNB WBNB POL WPOL WMATIC AVAX WAVAX HYPE WHYPE MNT WMNT S WS BERA WBERA MON WMON PLS WPLS XPL WXPL XDAI WXDAI CELO WBTC CBBTC BTCB'.split(' '));
+const isBase = s => STABLE.has(s.toUpperCase()) || NATIVE.has(s.toUpperCase());
+const LST = /^(st|wst|r|we|ez|cb|rs|w?be|ank|sfrx|os|m|k|wk|st)?(ETH|HYPE|BNB|AVAX|POL|MATIC|MON|S)$/i;
+const T_WRAP = '0xe1fffcc4923d04b559f4d29a8bfc6cda04eb5b0d3c460751c2402c5c5cc9109c', T_UNWRAP = '0x7fcf532c15f0a6db0bd6d0e038bea71d30d808c7d98cb3bf7268a95bf5081b65';
+const T_TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+const SEL_STAKE = new Set(['0xa694fc3a', '0xa1903eab', '0x3a4b66f1', '0xb6b55f25', '0x6e553f65', '0xd0e30db0', '0x617ba037', '0xe8eda9df', '0x7b0472f0', '0xadc9772e', '0x5c19a95c', '0xe7a050aa', '0x47e7ef24', '0x2b83cccd', '0x88316456']);
+const SEL_UNSTAKE = new Set(['0x2e1a7d4d', '0x2e17de78', '0x69328dec', '0xe9fad8ee', '0xba087652', '0xb460af94', '0x3d18b912', '0x441a3e70', '0xf3fef3a3']);
+
+// -------------------------------------------------------------- bộ nhớ bot ---
+// Phần CHUNG cho cả bot (dữ liệu thị trường, quyền) tách khỏi phần RIÊNG của từng người (ví, cài đặt)
+const USER = {
+  chat: null, paused: false, n: { hl: 100, dex: 100, proj: 200 }, perCoin: 3, hlWin: 'month', hideMM: true,
+  min: { hl: 100000, smart: 10000, proj: 50000, manual: 10 },
+  groups: { hl: true, dex: true, proj: true, founder: true, manual: true },
+  events: { perp: true, buy: true, sell: true, swap: true, transfer: true, cex: true, stake: true, ledger: true },
+  chainsOff: [], manual: {}, hidden: {}, muted: {}, cfg: {}, sent: 0,
+};
+const DEFAULTS = {
+  admin: null, users: {}, invites: {}, maxGuests: 10, guestMax: 500,
+  lists: { hl: {}, dex: [] }, coins: [], coinWallets: {}, dexPnl: {}, extraRpc: {}, ts: {},
+};
+export let S = structuredClone(DEFAULTS);
+export const als = new AsyncLocalStorage(); // "đang làm việc cho người dùng nào"
+const me = () => als.getStore();
+const as = (u, fn) => als.run(u, fn);
+const users = () => Object.values(S.users);
+const RT = new Map(); // phần chạy tạm của mỗi người, không lưu xuống đĩa
+const newRt = () => ({ W: new Map(), q: [], dropped: 0, busy: false, pending: null, nav: ['my', 0], find: '', hits: [], chain: Promise.resolve() });
+const rt = (u = me()) => { let x = RT.get(u.id); if (!x) RT.set(u.id, x = newRt()); return x; };
+var botName = '';
+const NONE = new Map(), ww = () => (me() ? rt().W : NONE); // bảng ví của người đang xét
+const isOwner = (u = me()) => u.id === S.admin;
+const maxManual = (u = me()) => (isOwner(u) ? MAX_MANUAL : S.guestMax);
+export function newUser(id, name) { S.users[id] ||= { ...structuredClone(USER), id, name: cleanLabel(name) || 'Người dùng ' + id, joined: now() }; save(); as(S.users[id], rebuild); return S.users[id]; }
+export function removeUser(id) { delete S.users[id]; RT.delete(Number(id)); index(); save(); }
+export function migrate() { // bản cũ chỉ có một người dùng -> chuyển nguyên ví và cài đặt sang chủ bot
+  if (S.manual) { if (S.admin) { const u = S.users[S.admin] ||= { ...structuredClone(USER), id: S.admin, name: 'Chủ bot', joined: now() }; for (const k in USER) if (S[k] !== undefined) u[k] = S[k]; u.sent = S.stats?.sent || 0; } for (const k of [...Object.keys(USER), 'stats']) delete S[k]; save(); }
+  if (Array.isArray(S.lists.hl)) { S.lists.hl = {}; S.ts.hl = 0; }
+  for (const u of users()) for (const k in USER) if (u[k] === undefined) u[k] = structuredClone(USER[k]);
+}
+function loadState() {
+  try {
+    const d = JSON.parse(fs.readFileSync(FILE, 'utf8'));
+    for (const k in d) S[k] = d[k] && typeof d[k] === 'object' && !Array.isArray(d[k]) ? { ...(S[k] || {}), ...d[k] } : d[k];
+  } catch (e) { if (e.code !== 'ENOENT') { log('Không đọc được state.json, giữ bản cũ thành state.bad.json:', e.message); try { fs.copyFileSync(FILE, FILE.replace('.json', '.bad.json')); } catch {} } }
+  migrate();
+  if (ENV.ADMIN_ID) { S.admin = Number(ENV.ADMIN_ID); newUser(S.admin, 'Chủ bot'); }
+}
+let dirty = false;
+const save = () => { dirty = true; };
+function flush() {
+  if (!dirty) return; dirty = false;
+  try { fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 }); fs.writeFileSync(FILE + '.tmp', JSON.stringify(S), { mode: 0o600 }); fs.renameSync(FILE + '.tmp', FILE); } catch (e) { log('Lỗi lưu state:', e.message); }
+}
+
+// Chỉ mục chung: địa chỉ -> những người đang theo dõi nó. Mỗi ví chỉ quét một lần dù nhiều người cùng theo dõi
+export let W = new Map();
+function index() { const m = new Map(); for (const u of users()) for (const a of rt(u).W.keys()) { const l = m.get(a); if (l) l.push(u); else m.set(a, [u]); } W = m; ver++; }
+export function rebuildAll() { for (const u of users()) as(u, build); index(); }
+export function rebuild() { if (me()) { build(); index(); } else rebuildAll(); }
+let soon = false; const rebuildSoon = () => { if (soon) return; soon = true; setTimeout(() => { soon = false; rebuildAll(); }, 10000); };
+function build() {
+  const m = new Map();
+  const add = (a, g, label, info = '') => {
+    a = lc(a); if (!isAddr(a) || a === ZERO || me().hidden[a] || (CEX[a] && g !== 'manual')) return;
+    const o = m.get(a);
+    if (o) { if (!o.g.includes(g)) { o.g.push(g); o.label += ' + ' + label; } } else m.set(a, { a, g: [g], label, info });
+  };
+  if (me().groups.manual) for (const a in me().manual) add(a, 'manual', me().manual[a]);
+  if (me().groups.founder) for (const f of FOUNDERS) add(f.a, 'founder', f.label);
+  if (me().groups.hl) for (const x of hlTop(S.lists.hl[me().hlWin] || [], me().hlWin, me().n.hl, me().hideMM)) add(x.a, 'hl', x.label, x.info);
+  if (me().groups.dex) for (const x of S.lists.dex.slice(0, me().n.dex)) add(x.a, 'dex', x.label, x.info);
+  if (me().groups.proj) {
+    const coins = S.coins.slice(0, me().n.proj), seen = {};
+    // Ví nằm trong top holder của nhiều coin khác nhau thường là sàn hoặc quỹ lưu ký -> bỏ
+    for (const c of coins) for (const w of S.coinWallets[c.key]?.w || []) seen[w.a] = (seen[w.a] || 0) + 1;
+    for (const c of coins) {
+      let k = 0;
+      for (const w of S.coinWallets[c.key]?.w || []) { if (k >= me().perCoin) break; if (seen[w.a] >= 4) continue; add(w.a, 'proj', `${c.sym} · ${w.role}`, `CMC #${c.rank}`); k++; }
+    }
+  }
+  for (const a in me().cfg) if (me().cfg[a].name && m.has(a)) m.get(a).label = me().cfg[a].name;
+  rt().W = m;
+}
+var ver = 0;
+// Cài đặt riêng của một ví: { name, fav, mute, off: [mạng tắt], ev: { loại tin: true/false }, min }
+const cfg = a => me().cfg[a] || {}, setCfg = (a, o) => { me().cfg[a] = { ...cfg(a), ...o }; for (const k in me().cfg[a]) if (me().cfg[a][k] === undefined) delete me().cfg[a][k]; };
+const isMuted = a => !!cfg(a).mute || (me().muted[a] || 0) > now();
+const evOn = (w, e) => cfg(w.a).ev?.[e] ?? me().events[e];
+const netOn = (a, ck) => !cfg(a).off?.includes(ck);
+const setCache = {};
+const active = (w, ck) => w && !me().paused && !isMuted(w.a) && netOn(w.a, ck) && !me().chainsOff.includes(ck);
+const chainUsed = ck => users().some(u => !u.paused && !u.chainsOff.includes(ck));
+export function walletsOn(ck) { // các ví cần quét trên một mạng: gộp của mọi người
+  const h = setCache[ck]; if (h && h.v === ver && now() - h.t < 60000) return h.s;
+  const s = new Set(); for (const u of users()) as(u, () => { for (const w of ww().values()) if (active(w, ck)) s.add(w.a); });
+  setCache[ck] = { v: ver, t: now(), s }; return s;
+}
+// Chạy fn cho từng người đang theo dõi ví a trên mạng ck
+const watchers = (a, ck, fn) => (W.get(a) || []).map(u => as(u, () => { const w = ww().get(a); return active(w, ck) ? fn(w) : undefined; }));
+export const minAll = (a, ck) => Math.min(Infinity, ...watchers(a, ck, w => minFor(w, ck === 'hl' ? 'hl' : 'evm')).filter(x => x !== undefined));
+const minFor = (w, kind) => {
+  if (cfg(w.a).min !== undefined) return cfg(w.a).min;
+  const t = [];
+  if (w.g.includes('manual')) t.push(me().min.manual);
+  if (kind === 'hl') t.push(me().min.hl);
+  else { if (w.g.includes('hl') || w.g.includes('dex')) t.push(me().min.smart); if (w.g.includes('proj') || w.g.includes('founder')) t.push(me().min.proj); }
+  return Math.min(...t);
+};
+
+// ------------------------------------------------------------------ Telegram ---
+const tgUrl = m => `https://api.telegram.org/bot${TOKEN}/${m}`;
+async function tg(method, body = {}, timeout = 30000) {
+  const r = await fetch(tgUrl(method), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeout) });
+  const j = await r.json();
+  if (!j.ok) { const e = new Error(j.description || 'Telegram lỗi'); e.code = j.error_code; e.wait = j.parameters?.retry_after; throw e; }
+  return j.result;
+}
+export const drain = () => users().flatMap(u => rt(u).q.splice(0).map(x => ({ ...x, uid: u.id })));
+let sending = false;
+export function alert(text, value = 0, addr = null, bare = false) { // gửi cho người đang xét; bare: không kèm nút
+  const u = me(), r = rt(); if (u.paused || (addr && isMuted(addr))) return;
+  const fav = addr && cfg(addr).fav; r.q.push({ text: fav ? '⭐ ' + text : text, value: fav ? Infinity : value, addr, bare });
+  if (r.q.length > 80) { r.q.sort((a, b) => b.value - a.value); r.dropped += r.q.length - 60; r.q.length = 60; }
+  if (sending && !r.busy) { r.busy = true; sender(u, r).catch(e => log('Gửi tin:', e.message)).finally(() => { r.busy = false; }); }
+}
+const tgLim = limiter(1200); // cả bot tối đa 20 tin/giây, mỗi người 1 tin/giây
+async function sender(u, r) {
+  while (r.q.length && S.users[u.id] === u) {
+    const it = r.q.shift(), chat = u.chat || u.id; let text = it.text;
+    if (r.dropped) { text += `\n<i>(đã lược ${r.dropped} tin nhỏ hơn vì quá nhiều tin cùng lúc)</i>`; r.dropped = 0; }
+    const kb = it.addr && !it.bare ? [[{ text: '⚙️ Chỉnh ví này', callback_data: 'wx:' + it.addr }, { text: '🔕 Tắt 24h', callback_data: 'mu:' + it.addr }]] : undefined;
+    try {
+      await tgLim(); await tg('sendMessage', { chat_id: chat, text, parse_mode: 'HTML', link_preview_options: { is_disabled: true }, reply_markup: kb && { inline_keyboard: kb } });
+      u.sent++; save();
+    } catch (e) {
+      if (e.wait) { r.q.unshift(it); await sleep((e.wait + 1) * 1000); }
+      else if (e.code === 403 || /chat not found/i.test(e.message)) { // chặn bot, hoặc bot bị đuổi khỏi nhóm
+        if (u.chat) { u.chat = null; r.q.unshift(it); } else { u.paused = true; r.q.length = 0; as(u, rebuild); log('Người dùng', u.id, 'đã chặn bot, tạm dừng'); } save();
+      } else { log('Gửi Telegram lỗi:', e.message); if (!e.code) { r.q.unshift(it); await sleep(5000); } }
+    }
+    await sleep(/^[-@]/.test(String(chat)) ? 3100 : 1100); // nhóm/kênh: tối đa 20 tin/phút
+  }
+}
+
+// ---------------------------------------------------------------------- giá ---
+const pcache = new LRU(20000), llamaLim = limiter(200), dsLim = limiter(SHARED ? 100 : 200);
+let known = new Set(); // token có trong danh sách CMC: "mạng:địa chỉ"
+export async function getPrices(ck, addrs) {
+  const c = CHAINS[ck], out = {}, needD = [], needL = [];
+  for (let a of new Set(addrs.map(lc))) {
+    if (c.fix?.[a]) { out[a] = c.fix[a]; continue; }
+    const hit = pcache.get(ck + ':' + a);
+    if (hit && now() - hit.t < (hit.p ? 120000 : 900000)) { out[a] = hit; continue; }
+    (known.has(ck + ':' + a) ? needL : needD).push(a);
+  }
+  const put = (a, o) => { const v = { t: now(), ...o }; pcache.set(ck + ':' + a, v); out[a] = v; };
+  for (let i = 0; i < needD.length; i += 30) {
+    const part = needD.slice(i, i + 30); let pairs = null;
+    try { await dsLim(); pairs = await http(`https://api.dexscreener.com/tokens/v1/${c.ds}/${part.join(',')}`); } catch (e) { log('dexscreener', ck, e.message); }
+    const best = {};
+    for (const p of Array.isArray(pairs) ? pairs : []) {
+      const liq = p.liquidity?.usd || 0, b = lc(p.baseToken?.address), q = lc(p.quoteToken?.address), pu = +p.priceUsd, pn = +p.priceNative;
+      if (part.includes(b) && pu > 0 && liq > (best[b]?.liq || 0)) best[b] = { p: pu, sym: p.baseToken.symbol, liq, mc: p.marketCap || p.fdv || 0 };
+      if (part.includes(q) && pu > 0 && pn > 0 && liq > (best[q]?.liq || 0)) best[q] = { p: pu / pn, sym: p.quoteToken.symbol, liq, mc: 0 };
+    }
+    for (const a of part) if (best[a]?.liq >= 50000) put(a, { ...best[a], sym: cleanSym(best[a].sym) }); else needL.push(a);
+  }
+  for (let i = 0; i < needL.length; i += 60) {
+    const part = needL.slice(i, i + 60); let r;
+    try { await llamaLim(); r = (await http('https://coins.llama.fi/prices/current/' + part.map(a => `${c.ll}:${a}`).join(','))).coins; } catch (e) { log('llama', ck, e.message); continue; }
+    for (const a of part) {
+      const x = r[`${c.ll}:${a}`] || Object.entries(r).find(([k]) => lc(k) === `${c.ll}:${a}`)?.[1];
+      if (x && x.price > 0 && (x.confidence ?? 1) >= 0.9) put(a, { p: x.price, sym: cleanSym(x.symbol), dec: x.decimals, liq: Infinity, mc: 0 }); else put(a, { p: 0 });
+    }
+  }
+  return out;
+}
+const natCache = {};
+export async function nativePrice(ck) {
+  const id = 'coingecko:' + CHAINS[ck].cg, h = natCache[id];
+  if (h && now() - h.t < 120000) return h.p;
+  try {
+    const ids = [...new Set(Object.values(CHAINS).map(c => 'coingecko:' + c.cg))];
+    await llamaLim(); const r = (await http('https://coins.llama.fi/prices/current/' + ids.join(','))).coins;
+    for (const k of ids) if (r[k]?.price) natCache[k] = { p: r[k].price, t: now() };
+  } catch (e) { log('giá coin gốc:', e.message); }
+  return natCache[id]?.p || 0;
+}
+
+// ------------------------------------- thông số coin ở cuối mỗi tin báo ---
+// Giá · FDV · KL 24h · Buy · TXID
+const STAT_ID = { USDC: 'usd-coin', USDT: 'tether', DAI: 'dai', USDE: 'ethena-usde', USDS: 'usds', FDUSD: 'first-digital-usd', USD1: 'usd1-wlfi', PYUSD: 'paypal-usd', WBTC: 'wrapped-bitcoin' };
+const statSym = x => { const u = String(x).toUpperCase().replace(/^USD₮0?$/, 'USDT').replace(/^(USDC|USDT|DAI)(0|\.E|\.B)$/, '$1').replace(/^USDBC$/, 'USDC').replace(/^(CBBTC|BTCB|UBTC)$/, 'WBTC').replace(/^UETH$/, 'ETH'); return NATIVE.has(u) && /^W(?!BTC)/.test(u) ? u.slice(1) : u; };
+const slow = new LRU(500); // kết quả dùng lại trong `ms`; lỗi thì không giữ
+const keep = (k, ms, fn) => { const h = slow.get(k); if (h && now() - h.t < ms) return h.p; const p = fn(); slow.set(k, { t: now(), p }); p.catch(() => slow.delete(k)); return p; };
+const baseStats = () => keep('cg', 600000, async () => { // coin gốc và stablecoin: một lần gọi cho tất cả
+  const id = { ...STAT_ID }; for (const c of Object.values(CHAINS)) id[c.nat.toUpperCase()] ||= c.cg;
+  const l = await http('https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&per_page=250&ids=' + [...new Set(Object.values(id))].join(',')), by = Object.fromEntries(l.map(x => [x.id, x]));
+  return Object.fromEntries(Object.entries(id).filter(([, i]) => by[i]).map(([k, i]) => [k, { fdv: +by[i].fully_diluted_valuation || +by[i].market_cap || 0, vol: +by[i].total_volume || 0 }]));
+});
+export async function tokenStats(ck, m) { // m: { t: địa chỉ hoặc undefined nếu là coin gốc, sym, p }
+  if (!m.t || isBase(m.sym)) { const b = (await baseStats())[statSym(m.sym)]; if (b) return { p: m.p, ...b }; if (!m.t) return { p: m.p }; }
+  const l = await keep(`ds${ck}${m.t}`, 60000, async () => { await dsLim(); return http(`https://api.dexscreener.com/tokens/v1/${CHAINS[ck].ds}/${m.t}`); });
+  const own = (Array.isArray(l) ? l : []).filter(x => lc(x.baseToken?.address) === m.t), top = [...own].sort((a, b) => (b.liquidity?.usd || 0) - (a.liquidity?.usd || 0))[0];
+  const pr = m.p || +top?.priceUsd || 0, sup = known.has(ck + ':' + m.t) ? S.sup?.[statSym(m.sym)] : 0;
+  return { p: pr, fdv: +top?.fdv || +top?.marketCap || (sup || 0) * pr, vol: own.reduce((x, y) => x + (+y.volume?.h24 || 0), 0) };
+}
+const hlStats = dex => keep('hl' + dex, 60000, async () => {
+  const [m, c] = await info(dex === 'spot' ? { type: 'spotMetaAndAssetCtxs' } : { type: 'metaAndAssetCtxs', ...(dex && { dex }) }, 20);
+  return Object.fromEntries(c.map((x, i) => [dex === 'spot' ? x.coin : m.universe[i]?.name, { p: +x.markPx || +x.midPx || 0, vol: +x.dayNtlVlm || 0 }]));
+});
+export async function hlCoinStats(coin) {
+  const spot = !!HL.names[coin] || coin.includes('/'), dex = spot ? 'spot' : coin.includes(':') ? coin.split(':')[0] : '';
+  const x = (await hlStats(dex))[coin] || {}; if (dex && !spot) return x; // thị trường phụ (cổ phiếu, vàng...) không có FDV
+  let sym = (HL.names[coin] || coin).split('/')[0], k = 1; if (/^k[A-Z]/.test(sym)) { sym = sym.slice(1); k = 1000; }
+  sym = sym.replace(/^U(?=(BTC|ETH|SOL)$)/, ''); return { ...x, fdv: (S.sup?.[sym.toUpperCase()] || 0) * (x.p || 0) / k };
+}
+const JUMPER = (id, t) => `https://jumper.exchange/?toChain=${id}&toToken=${t || ZERO}`;
+const UNI = { eth: 'ethereum', base: 'base', arb: 'arbitrum', uni: 'unichain' };
+export function buyLinks(ck, t) {
+  const l = [], out = t || 'NATIVE'; if (t) for (const b of S.buyBots || []) l.push([b.name, b.url.split('{ca}').join(t)]);
+  if (UNI[ck] && t) l.push(['Uniswap', `https://app.uniswap.org/swap?chain=${UNI[ck]}&inputCurrency=ETH&outputCurrency=${out}`]);
+  if (ck === 'bsc' && t) l.push(['PancakeSwap', `https://pancakeswap.finance/swap?chain=bsc&outputCurrency=${out}`]);
+  l.push(['Jumper', JUMPER(CHAINS[ck].id, t)]); return l;
+}
+const lnk = (t, u) => `<a href="${esc(u)}">${esc(t)}</a>`, NA = 'chưa có dữ liệu';
+async function stats(get) { // nguồn số liệu chậm hay lỗi thì vẫn gửi tin
+  let timer; try { return await Promise.race([get(), new Promise((_, no) => { timer = setTimeout(() => no(new Error('quá lâu')), 8000); })]) || {}; } catch (e) { log('Thông số coin:', e.message); return {}; } finally { clearTimeout(timer); }
+}
+const full = n => (n >= 1e6 ? usd(n).replace(/([BMT])$/, ' $1') : '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+const facts = (x, f) => `\nGiá: <b>${x.p > 0 ? price(x.p) : NA}</b>\nFDV: <b>${x.fdv > 0 ? f(x.fdv) : NA}</b>\nKL 24h: <b>${x.vol > 0 ? f(x.vol) : NA}</b>`;
+const buyText = b => b.map(([n, u]) => lnk(n, u)).join(' / ');
+export async function footer(get, buy, tx) { return `${facts(await stats(get), usd)}\nBuy: ${buyText(buy)}\nTXID: ${tx || NA}`; }
+// Mẫu gọn cho ví cá nhân: TÊN VÍ · MẠNG | ✏️ rồi "Đã gửi: ... Đến: ..."
+const isMine = w => w.g.includes('manual');
+export async function sendMine(w, net, url, lines, value, get, buy, tx, chart) {
+  const x = await stats(get), pen = botName ? ` | <a href="https://t.me/${botName}?start=w_${w.a}">✏️</a>` : '';
+  const end = [tx, chart, `Buy with ${buyText(buy)}`].filter(Boolean).join(' · ');
+  alert(`<b>${lnk(w.label, url)}</b> · ${net}${pen}\n${lines.join('\n')}\n${facts(x, full)}\n${end}`, value, w.a, !!botName);
+}
+
+// ---------------------------------------------------------------------- RPC ---
+const alLim = limiter(120);
+// RPC công cộng là máy chủ của người lạ: dữ liệu sai khuôn dạng thì bỏ, không đưa vào tin nhắn
+const HASH = /^0x[0-9a-f]{64}$/i, HEX = /^0x[0-9a-f]*$/i;
+const okLog = l => l && isAddr(l.address) && Array.isArray(l.topics) && l.topics.every(t => HASH.test(t)) && HEX.test(l.data || '0x') && (!l.transactionHash || HASH.test(l.transactionHash));
+export function checkRpc(m, x) {
+  const bad = () => { throw new Error('RPC trả dữ liệu sai khuôn dạng'); }; if (x === null || x === undefined) return null;
+  if (m === 'eth_getLogs') return Array.isArray(x) ? x.filter(okLog) : bad();
+  if (m === 'eth_getTransactionReceipt') { if (!HEX.test(x.blockNumber) || !Array.isArray(x.logs)) bad(); return { ...x, logs: x.logs.filter(okLog) }; }
+  if (m === 'eth_getTransactionByHash') return HASH.test(x.hash) && isAddr(x.from) && (!x.to || isAddr(x.to)) ? x : bad();
+  if (m === 'eth_getBlockByNumber') return Array.isArray(x.transactions) ? { ...x, transactions: x.transactions.filter(t => HASH.test(t?.hash) && isAddr(t.from)) } : bad();
+  return typeof x === 'string' && HEX.test(x) ? x : bad();
+}
+export const safeRpcUrl = u => { try { const x = new URL(u), h = x.hostname; return x.protocol === 'https:' && !x.username && !x.port && /[a-z]$/i.test(h) && h.includes('.') && !/(^|\.)(localhost|local|internal|lan|home|test|arpa)$/i.test(h); } catch { return false; } };
+export class Rpc {
+  constructor(ck) {
+    this.ck = ck; const c = CHAINS[ck];
+    const urls = [...(S.extraRpc[ck] || []), ...c.rpc];
+    this.eps = urls.map((u, i) => ({ u, range: 100, tp: 1000, bad: 0, until: 0, pri: i }));
+    if (ALCHEMY && c.al) this.eps.push({ u: `https://${c.al}.g.alchemy.com/v2/${ALCHEMY}`, range: 10, tp: 1000, bad: 0, until: 0, pri: 99, al: true });
+  }
+  list() { const t = now(); return this.eps.filter(e => e.until < t && !e.dead).sort((a, b) => a.bad - b.bad || a.pri - b.pri); }
+  async raw(ep, method, params, timeout = 15000) {
+    if (ep.al) await alLim();
+    let j;
+    try { j = await post(ep.u, { jsonrpc: '2.0', id: 1, method, params }, timeout); }
+    catch (e) { ep.bad++; ep.err = e.message; ep.until = now() + Math.min(600000, (e.status === 429 ? 20000 : 5000) * 2 ** Math.min(ep.bad, 7)); throw e; }
+    if (j.error) { const e = new Error(String(j.error.message || JSON.stringify(j.error)).slice(0, 160)); e.rpc = true; ep.err = e.message; throw e; }
+    return checkRpc(method, j.result);
+  }
+  async pick() {
+    for (const ep of this.list()) try {
+      if (!ep.ok) { const id = await this.raw(ep, 'eth_chainId', []); if (Number(id) !== CHAINS[this.ck].id) { ep.dead = true; ep.err = 'sai mạng'; continue; } ep.ok = true; }
+      const head = Number(await this.raw(ep, 'eth_blockNumber', [])); return { ep, head };
+    } catch (e) { if (e.rpc) { ep.bad++; ep.until = now() + 30000; } }
+    return null;
+  }
+  // Gọi lần lượt các RPC cho tới khi có kết quả khác null
+  async call(method, params, prefer) {
+    const l = this.list(); if (prefer && l.includes(prefer)) { l.splice(l.indexOf(prefer), 1); l.unshift(prefer); }
+    let last = null, got = false;
+    for (const ep of l) try { const r = await this.raw(ep, method, params); got = true; if (r !== null) return r; } catch (e) { last = e; }
+    if (got) return null; throw last || new Error('không còn RPC nào sống');
+  }
+}
+
+// --- Multicall3: lấy số dư coin gốc của hàng trăm ví trong một lần gọi
+const MC3 = '0xcA11bde05977b3631167028862bE2a173976CA11';
+const w32 = n => BigInt(n).toString(16).padStart(64, '0');
+export function encBalances(addrs, mc = MC3) {
+  const n = addrs.length; let h = '0x252dba42' + w32(32) + w32(n);
+  for (let i = 0; i < n; i++) h += w32(n * 32 + i * 160);
+  for (const a of addrs) h += pad(mc).slice(2) + w32(64) + w32(36) + '4d2301cc' + pad(a).slice(2) + '0'.repeat(56);
+  return h;
+}
+export function decBalances(ret, n) {
+  const d = ret.slice(2), at = o => d.slice(o * 2, o * 2 + 64), N = o => Number(BigInt('0x' + at(o)));
+  const arr = N(32), cnt = N(arr); if (cnt !== n) throw new Error('multicall lệch');
+  return Array.from({ length: n }, (_, i) => BigInt('0x' + at(arr + 32 + N(arr + 32 + i * 32) + 32)));
+}
+
+// Cách gọn hơn Multicall3 khoảng 8 lần: gửi thẳng một đoạn mã nhỏ đọc số dư, mỗi ví chỉ tốn 20 byte gửi và 16 byte nhận.
+// Mã chỉ ĐỌC (eth_call), không tạo giao dịch. Mạng/RPC nào không hỗ trợ thì tự quay về Multicall3
+const BAL_CODE = '60343803806034604039604001600060405b82811015602f57805160601c3160801b82526014019060100190601156' + '5b506000f3';
+export const encCompact = l => '0x' + BAL_CODE + l.map(a => lc(a).slice(2)).join('');
+export function decCompact(ret, n) { if (typeof ret !== 'string' || ret.length !== 2 + n * 32) throw new Error('số dư gọn: sai độ dài'); return Array.from({ length: n }, (_, i) => BigInt('0x' + ret.slice(2 + i * 32, 34 + i * 32))); }
+
+// --------------------------------------------------------- quét một mạng EVM ---
+const picked = a => (W.get(a) || []).some(u => rt(u).W.get(a)?.g.some(g => g === 'manual' || g === 'founder'));
+export class Scanner {
+  constructor(ck) { this.ck = ck; this.c = CHAINS[ck]; this.rpc = new Rpc(ck); this.last = 0; this.bal = new Map(); this.balBlock = 0; this.seen = new LRU(20000); this.okAt = 0; this.err = 'chưa quét'; this.skipped = 0; this.calls = 0; this.took = 0; }
+  every() { return (this.c.every || (this.c.id === 1 ? 15 : 20)) * 1000; }
+  async loop() {
+    await sleep(Math.random() * 8000);
+    for (;;) {
+      const t = now(); this.calls = 0;
+      if (walletsOn(this.ck).size) try { await this.cycle(); this.okAt = now(); this.err = ''; } catch (e) { this.err = e.message; }
+      this.took = Math.max(this.every() * (this.c.every ? net.f : Math.sqrt(net.f)), this.calls * 700); // nhiều ví thì tự giãn nhịp để không bị RPC chặn
+      await sleep(Math.max(1500, this.took - (now() - t)));
+    }
+  }
+  async cycle() {
+    const p = await this.rpc.pick(); if (!p) throw new Error('mọi RPC đang lỗi');
+    const { ep, head } = p, to = head - (this.c.bt < 1 ? 5 : 1);
+    if (!this.last) { this.last = to; await this.balances(ep, to, true); return; }
+    if (to <= this.last) return;
+    const maxBack = Math.ceil(600 / this.c.bt); // tối đa bù lại 10 phút
+    if (to - this.last > maxBack) { this.skipped += to - this.last - maxBack; this.last = to - maxBack; this.balBlock = 0; }
+    const mine = walletsOn(this.ck), jobs = new Map();
+    // Mạng phụ: ví bot tự tìm mà không có đồng nào trên mạng đó thì bỏ qua cho nhẹ. Ví tự thêm và founder luôn được quét đủ
+    const all = !this.c.every || this.c.noNat || this.natErr || !this.bal.size, addrs = all ? [...mine] : [...mine].filter(a => this.bal.get(a) !== 0n || picked(a));
+    let from = Math.max(1, this.last - (this.c.bt < 1 ? 12 : 2)); // quét chồng một chút để không sót
+    while (addrs.length && from <= to) {
+      const end = Math.min(to, from + ep.range - 1);
+      try {
+        const logs = await this.logs(ep, from, end, addrs);
+        for (const l of logs) {
+          if (l.topics?.length !== 3 || !l.data || l.data === '0x' || skipLog(this.c, lc(l.address))) continue;
+          const v = BigInt(l.data.slice(0, 66)); if (!v) continue;
+          for (const a of new Set([unpad(l.topics[1]), unpad(l.topics[2])])) if (mine.has(a)) {
+            const k = l.transactionHash + a; if (this.seen.has(k)) continue;
+            const j = jobs.get(k) || { h: l.transactionHash, a, l: [], b: Number(l.blockNumber) }; j.l.push([lc(l.address), v]); jobs.set(k, j);
+          }
+        }
+        from = end + 1;
+      } catch (e) {
+        if (ep.tp > 100 && (e.status === 413 || (e.rpc && /topic|param|payload|body|request size|too many addr/i.test(e.message)))) { ep.tp = Math.floor(ep.tp / 2); ep.until = 0; continue; }
+        if (e.rpc && /range|limit|too (many|large)|exceed|more than|block/i.test(e.message) && ep.range > 5 && end > from) { ep.range = Math.max(5, Math.floor(Math.min(ep.range, end - from + 1) / 2)); continue; }
+        ep.bad++; ep.until = now() + Math.min(600000, 15000 * 2 ** Math.min(ep.bad, 6)); throw e; // vòng sau sẽ tự đổi sang RPC khác, từ đúng block đang dở
+      }
+    }
+    ep.bad = Math.max(0, ep.bad - 1);
+    await this.balances(ep, to, false);
+    this.last = to;
+    await this.handle([...jobs.values()], ep);
+  }
+  async logs(ep, a, b, addrs) {
+    const out = [];
+    for (let i = 0; i < addrs.length; i += ep.tp) {
+      const t = addrs.slice(i, i + ep.tp).map(pad), base = { fromBlock: hex(a), toBlock: hex(b) };
+      for (const topics of [[T_TRANSFER, t], [T_TRANSFER, null, t]]) { this.calls++; for (const l of await this.rpc.raw(ep, 'eth_getLogs', [{ ...base, topics }], 25000) || []) out.push(l); }
+    }
+    return out;
+  }
+  async balAt(ep, addrs, block) {
+    if (!this.c.mc && ep.compact !== false) {
+      try { const v = decCompact(await this.rpc.raw(ep, 'eth_call', [{ data: encCompact(addrs) }, hex(block)]), addrs.length); ep.compact = true; return v; }
+      catch (e) { if (e.status === 429 || ep.compact) throw e; }
+      const v = await this.balOld(ep, addrs, block); ep.compact = false; ep.until = 0; return v; // cách cũ chạy được thì từ nay dùng cách cũ
+    }
+    return this.balOld(ep, addrs, block);
+  }
+  async balOld(ep, addrs, block) { if (addrs.length > 300) { const o = []; for (let i = 0; i < addrs.length; i += 300) o.push(...await this.balOld(ep, addrs.slice(i, i + 300), block)); return o; } return decBalances(await this.rpc.raw(ep, 'eth_call', [{ to: this.c.mc || MC3, data: encBalances(addrs, this.c.mc) }, hex(block)]), addrs.length); }
+  // Chuyển ETH/BNB... không sinh log, nên so số dư hai lần quét rồi dò đúng block có thay đổi
+  async balances(ep, block, first) {
+    if (this.c.noNat) return;
+    const addrs = [...walletsOn(this.ck)], px = await nativePrice(this.ck); const cur = new Map();
+    try { for (let i = 0; i < addrs.length; i += 1000) { this.calls++; const part = addrs.slice(i, i + 1000), v = await this.balAt(ep, part, block); part.forEach((a, k) => cur.set(a, v[k])); } }
+    catch (e) { this.natErr = e.message; return; }
+    this.natErr = '';
+    const prevB = this.balBlock, prev = this.bal; this.bal = cur; this.balBlock = block;
+    if (first || !prevB || !px) return;
+    const ch = [];
+    for (const [a, v] of cur) { const o = prev.get(a); if (o === undefined) continue; const u = Math.abs(Number(v - o)) / 1e18 * px; if (u >= minAll(a, this.ck)) ch.push({ a, o, v, u }); }
+    ch.sort((x, y) => y.u - x.u);
+    for (const x of ch.slice(0, 40)) try { await this.locate(ep, x, prevB, block); } catch (e) { log(this.ck, 'dò giao dịch coin gốc:', e.message); }
+  }
+  async locate(ep, x, lo, hi) {
+    let base = x.o;
+    for (let round = 0; round < 3 && lo < hi; round++) {
+      let l = lo, h = hi;
+      while (h - l > 1) { const m = (l + h) >> 1; ((await this.balAt(ep, [x.a], m))[0] === base ? l = m : h = m); }
+      const at = (await this.balAt(ep, [x.a], h))[0];
+      const big = (at > base ? at - base : base - at) * 2n >= (x.v > x.o ? x.v - x.o : x.o - x.v);
+      if (big) {
+        const blk = await this.rpc.call('eth_getBlockByNumber', [hex(h), true], ep);
+        const t = (blk?.transactions || []).filter(t => lc(t.from) === x.a || (lc(t.to) === x.a && BigInt(t.value) > 0n));
+        if (t.length) for (const q of t.slice(0, 5)) await this.tx(x.a, q.hash, ep);
+        else await this.internal(x.a, h, at - base);
+        return;
+      }
+      base = at; lo = h;
+    }
+  }
+  async internal(a, block, delta) { // hợp đồng (multisig, cầu nối...) chuyển coin gốc, không có giao dịch trực tiếp
+    const k = 'int' + a + block; if (!W.has(a) || this.seen.has(k)) return; this.seen.set(k, 1);
+    const amt = Number(delta) / 1e18, v = Math.abs(amt) * await nativePrice(this.ck);
+    if (v < minAll(a, this.ck)) return;
+    if (await this.nftIn(a, block)) return; // tiền từ mua bán NFT
+    watchers(a, this.ck, w => v >= minFor(w, 'evm') && evOn(w, 'transfer') && this.send(w, amt > 0 ? '📥 NHẬN qua hợp đồng' : '📤 CHUYỂN ĐI qua hợp đồng', [`💵 ${num(Math.abs(amt))} ${this.c.nat} ≈ <b>${usd(v)}</b>`], v, null, { sym: this.c.nat, p: v / Math.abs(amt), nat: true }, block, `${amt > 0 ? 'Đã nhận' : 'Đã gửi'}: ${full2(Math.abs(amt))} ${this.c.nat} (~${usd(v)}) qua hợp đồng`)?.catch(e => log('Gửi báo:', e.message)));
+  }
+  async nftIn(a, block) {
+    const b = { fromBlock: hex(block), toBlock: hex(block) }, t = pad(a);
+    const q = [[T_TRANSFER, t], [T_TRANSFER, null, t], [T_1155, null, t], [T_1155, null, null, t]];
+    try { const r = await Promise.all(q.map(topics => this.rpc.call('eth_getLogs', [{ ...b, topics }]))); return r.some(l => (l || []).some(x => x.topics.length === 4)); } catch { return false; }
+  }
+  async handle(jobs, ep) {
+    if (!jobs.length) return;
+    const px = await getPrices(this.ck, jobs.flatMap(j => j.l.map(x => x[0])));
+    // Lọc rác trước: chỉ xét giao dịch có ít nhất một token có giá thật và đủ lớn
+    const good = [];
+    for (const j of jobs) {
+      if (!W.has(j.a)) continue; let best = 0;
+      for (const [t, v] of j.l) { const p = px[t]; if (p?.p) best = Math.max(best, await this.val(t, v, p)); }
+      if (best >= minAll(j.a, this.ck) * 0.5) good.push({ ...j, best }); else this.seen.set(j.h + j.a, 1);
+    }
+    good.sort((a, b) => b.best - a.best);
+    for (let i = 0; i < Math.min(good.length, 400); i += 4) await Promise.all(good.slice(i, i + 4).map(j => this.tx(j.a, j.h, ep).catch(e => log(this.ck, 'tx', j.h.slice(0, 10), e.message))));
+  }
+  async dec(t, p) {
+    if (p.dec !== undefined && p.dec !== null) return p.dec;
+    const k = 'd:' + this.ck + t; if (meta.has(k)) return p.dec = meta.get(k);
+    const r = await this.rpc.call('eth_call', [{ to: t, data: '0x313ce567' }, 'latest']); const d = r && r !== '0x' ? Number(BigInt(r.slice(0, 66))) : 18;
+    meta.set(k, d); return p.dec = d;
+  }
+  async val(t, v, p) { try { const u = Number(v) / 10 ** await this.dec(t, p) * p.p; return u > p.liq * 3 ? 0 : u; } catch { return 0; } }
+  // Đọc trọn một giao dịch: ví này mất gì, được gì -> xếp loại
+  async tx(a, h, ep) {
+    const k = h + a; if (this.seen.has(k)) return; this.seen.set(k, 1);
+    if (!W.has(a)) return;
+    let tx, rc;
+    try { [tx, rc] = await Promise.all([this.rpc.call('eth_getTransactionByHash', [h], ep), this.rpc.call('eth_getTransactionReceipt', [h], ep)]); } catch (e) { this.seen.delete(k); throw e; }
+    if (!tx || !rc) { this.seen.delete(k); return; }
+    if (rc.status === '0x0') return;
+    const own = lc(tx.from) === a, flow = new Map(); let nft = false, nftMove = false;
+    const lp = (rc.logs || []).some(l => T_LP.has(l.topics?.[0]));
+    for (const l of rc.logs || []) if (T_1155.includes(l.topics?.[0]) && l.topics.length === 4 && (unpad(l.topics[2]) === a || unpad(l.topics[3]) === a)) nftMove = true;
+    for (const l of rc.logs || []) {
+      if (l.topics?.[0] !== T_TRANSFER || skipLog(this.c, lc(l.address))) continue;
+      if (l.topics.length === 4) { if (unpad(l.topics[1]) === a || unpad(l.topics[2]) === a) nftMove = true; if (unpad(l.topics[1]) === ZERO && unpad(l.topics[2]) === a) nft = true; continue; }
+      if (l.topics.length !== 3 || !l.data || l.data === '0x') continue;
+      const f = unpad(l.topics[1]), t = unpad(l.topics[2]); if (f === t || (f !== a && t !== a)) continue;
+      const v = BigInt(l.data.slice(0, 66)), o = flow.get(lc(l.address)) || { d: 0n, peer: {} };
+      o.d += t === a ? v : -v; const peer = t === a ? f : t; o.peer[peer] = (o.peer[peer] || 0n) + v; flow.set(lc(l.address), o);
+    }
+    // Đổi ETH <-> WETH chỉ sinh sự kiện Deposit/Withdrawal, không có Transfer
+    for (const l of rc.logs || []) if ((l.topics?.[0] === T_WRAP || l.topics?.[0] === T_UNWRAP) && l.topics.length === 2 && unpad(l.topics[1]) === a) {
+      const t = lc(l.address), o = flow.get(t) || { d: 0n, peer: {} }; if (o.peer[ZERO]) continue;
+      const v = BigInt(l.data.slice(0, 66)); o.d += l.topics[0] === T_WRAP ? v : -v; o.peer[t] = v; flow.set(t, o);
+    }
+    const natPx = await nativePrice(this.ck); let nd = this.c.noNat ? 0 : await this.nativeDelta(a, tx, rc, own, ep);
+    const px = await getPrices(this.ck, [...flow.keys()]), ins = [], outs = [];
+    if (this.c.dual && nd) for (const [t, o] of flow) { // USDT0 vừa là coin gốc vừa là token -> chỉ tính một lần
+      const q = px[t]; if (!q?.p || !/USD/i.test(q.sym)) continue; const amt = Number(o.d) / 10 ** await this.dec(t, q);
+      if (Math.abs(amt - nd) <= Math.max(1, Math.abs(nd) * 0.01)) { nd = 0; break; }
+    }
+    if (Math.abs(nd) * natPx >= 1) (nd > 0 ? ins : outs).push({ sym: this.c.nat, amt: Math.abs(nd), usd: Math.abs(nd) * natPx, p: natPx, nat: true, peer: nd > 0 ? lc(tx.from) : lc(tx.to) });
+    for (const [t, o] of flow) {
+      if (!o.d) continue; const p = px[t]; if (!p?.p && !own) continue; // token rác tự bay vào ví
+      const abs = o.d > 0n ? o.d : -o.d, peer = Object.entries(o.peer).sort((x, y) => (y[1] > x[1] ? 1 : -1))[0][0];
+      const q = p || { p: 0 }; let sym = q.sym || await this.symbol(t); let d = 18; try { d = await this.dec(t, q); } catch {}
+      (o.d > 0n ? ins : outs).push({ t, sym, amt: Number(abs) / 10 ** d, usd: q.p ? await this.val(t, abs, q) : 0, p: q.p, mc: q.mc, peer });
+    }
+    // Có NFT ra/vào ví: chỉ giữ khi là vị thế LP, khoá token nhận NFT (veToken) hoặc cùng giao dịch có swap token thật
+    if (nftMove && !lp) { const lock = nft && outs.some(x => !isBase(x.sym)), swap = ins.some(x => !isBase(x.sym)) && outs.length; if (!lock && !swap) return; }
+    const sum = l => l.reduce((s, x) => s + x.usd, 0), so = sum(outs), si = sum(ins);
+    if (!ins.length && !outs.length) return;
+    let value = Math.max(so, si); if (so && si && Math.max(so, si) > 5 * Math.min(so, si)) value = Math.min(so, si); // giá lệch vô lý -> lấy bên nhỏ
+    if (value < minAll(a, this.ck)) return;
+    if (this.ck === 'arb' && !(ins.length && outs.length)) { const l = outs.length ? outs : ins; if ([...l].sort((x, y) => y.usd - x.usd)[0].peer === HL_BRIDGE) { hlAct.set(a, { t: now(), on: true }); if (hlDup(a, !!outs.length, value)) return; } }
+    await Promise.all(watchers(a, this.ck, w => value >= minFor(w, 'evm') && this.report(w, tx, ins, outs, value, nft, own, h)));
+  }
+  async nativeDelta(a, tx, rc, own, ep) {
+    const val = Number(BigInt(tx.value || 0)) / 1e18;
+    try {
+      const b = Number(rc.blockNumber), [x, y] = await Promise.all([this.balAt(ep, [a], b), this.balAt(ep, [a], b - 1)]);
+      const fee = own ? BigInt(rc.gasUsed) * BigInt(rc.effectiveGasPrice || tx.gasPrice || 0) + BigInt(rc.l1Fee || 0) : 0n;
+      return Number(x[0] - y[0] + fee) / 1e18;
+    } catch { return own ? -val : lc(tx.to) === a ? val : 0; }
+  }
+  async symbol(t) {
+    const k = 's:' + this.ck + t; if (meta.has(k)) return meta.get(k); let s = '?';
+    try { const r = await this.rpc.call('eth_call', [{ to: t, data: '0x95d89b41' }, 'latest']), b = Buffer.from(r.slice(2), 'hex'); s = b.length > 64 ? b.subarray(64, 64 + Number(BigInt('0x' + b.subarray(32, 64).toString('hex')))).toString() : b.toString().replace(/\0/g, ''); } catch {}
+    s = cleanSym(s); meta.set(k, s); return s;
+  }
+  async report(w, tx, ins, outs, value, nft, own, h) {
+    const top = l => [...l].sort((x, y) => y.usd - x.usd)[0], sel = (tx.input || tx.data || '0x').slice(0, 10), o = top(outs), i = top(ins);
+    const leg = l => [...l].sort((x, y) => y.usd - x.usd).slice(0, 3).map(x => `${num(x.amt)} <b>${esc(x.sym)}</b>${x.usd ? ` (${usd(x.usd)})` : ''}`).join(' + ');
+    let ev, title, lines = [], focus = null, mine = '';
+    const short1 = l => [...l].sort((x, y) => y.usd - x.usd).slice(0, 3).map(x => `${full2(x.amt)} ${x.t ? lnk(x.sym, `https://dexscreener.com/${this.c.ds}/${x.t}`) : esc(x.sym)}${x.usd ? ` (~${usd(x.usd)})` : ''}`).join(' + ');
+    if (ins.length && outs.length) {
+      const nm = s => s.sym.toUpperCase().replace(/^W/, '');
+      if (outs.length === 1 && ins.length === 1 && nm(o) === nm(i) && NATIVE.has(o.sym.toUpperCase())) return; // ETH <-> WETH
+      const mint = !i.nat && i.peer === ZERO, burn = !o.nat && o.peer === ZERO;
+      if (mint && !burn) { ev = 'stake'; title = nft || !SEL_STAKE.has(sel) && !LST.test(i.sym) ? '🌾 GỬI VÀO GIAO THỨC / LP' : '🥩 STAKING / GỬI LÃI'; }
+      else if (burn && !mint) { ev = 'stake'; title = '🔓 UNSTAKE / RÚT KHỎI GIAO THỨC'; }
+      else if (isBase(o.sym) && !isBase(i.sym)) { ev = 'buy'; title = `🟢 MUA ${esc(i.sym)}`; focus = i; }
+      else if (isBase(i.sym) && !isBase(o.sym)) { ev = 'sell'; title = `🔴 BÁN ${esc(o.sym)}`; focus = o; }
+      else { ev = 'swap'; title = `🔄 SWAP ${esc(o.sym)} → ${esc(i.sym)}`; focus = i; }
+      mine = ev === 'buy' ? `🟢 Đã mua: ${short1(ins)} bằng ${short1(outs)}` : ev === 'sell' ? `🔴 Đã bán: ${short1(outs)} lấy ${short1(ins)}` : ev === 'swap' ? `Đã swap: ${short1(outs)} → ${short1(ins)}`
+        : mint ? `Đã gửi vào giao thức: ${short1(outs)} Nhận về: ${short1(ins)}` : `Đã rút khỏi giao thức: ${short1(ins)} Trả lại: ${short1(outs)}`;
+      focus ||= [o, i].find(x => !isBase(x.sym)) || i;
+      lines.push(`📤 ${leg(outs)}`, `📥 ${leg(ins)}`);
+    } else {
+      const out = outs.length > 0, m = out ? o : i, peer = m.peer;
+      if (peer === HL_BRIDGE && this.ck === 'arb') {
+        if (!evOn(w, 'ledger')) return;
+        return this.send(w, out ? '📥 NẠP TIỀN VÀO HYPERLIQUID' : '📤 RÚT TIỀN KHỎI HYPERLIQUID', [`💵 ${leg(out ? outs : ins)}`], value, h, out ? o : i, 0, `${out ? 'Đã nạp vào' : 'Đã rút khỏi'} Hyperliquid: ${short1(out ? outs : ins)}`);
+      }
+      const lb = await labelOf(this.ck, peer), cex = lb && (CEX[peer] || CEX_RE.test(lb));
+      if (cex) { ev = 'cex'; title = out ? `🏦 NẠP LÊN SÀN ${esc(m.sym)} (có thể sắp bán)` : `🏦 RÚT ${esc(m.sym)} TỪ SÀN`; }
+      else if (out && (nft || SEL_STAKE.has(sel) && own)) { ev = 'stake'; title = nft ? '🌾 THÊM THANH KHOẢN / GỬI LP' : `🥩 STAKE / GỬI ${esc(m.sym)}`; }
+      else if (!out && SEL_UNSTAKE.has(sel) && own) { ev = 'stake'; title = `🔓 UNSTAKE / RÚT ${esc(m.sym)}`; }
+      else if (!out && peer === ZERO) { ev = 'transfer'; title = `🆕 NHẬN ${esc(m.sym)} MỚI PHÁT HÀNH (mint/cầu nối)`; }
+      else if (out && peer === ZERO) { ev = 'transfer'; title = `🔥 ĐỐT ${esc(m.sym)} (burn/cầu nối)`; }
+      else { ev = 'transfer'; title = out ? `📤 CHUYỂN ${esc(m.sym)}` : `📥 NHẬN ${esc(m.sym)}`; }
+      lines.push(`💵 ${leg(out ? outs : ins)}`, `${out ? '➡️ Đến' : '⬅️ Từ'}: ${this.who(peer, lb)}`); focus = m;
+      mine = `${ev === 'stake' ? (out ? 'Đã stake/gửi' : 'Đã unstake/rút') : out ? 'Đã gửi' : 'Đã nhận'}: ${short1(out ? outs : ins)} ${out ? 'Đến' : 'Từ'}: ${peer === ZERO ? (out ? 'đốt/cầu nối' : 'phát hành mới/cầu nối') : this.who(peer, lb)}${cex ? ' 🏦' : ''}`;
+    }
+    if (!evOn(w, ev)) return;
+    await this.send(w, title, lines, value, h, focus, 0, mine);
+  }
+  who(a, lb) { const w = ww().get(a); return `<a href="${this.c.ex}/address/${a}">${esc(w?.label || lb || short(a))}</a>`; }
+  async send(w, title, lines, value, h, m, block, mine) { // m: coin chính của giao dịch
+    const tx = h ? lnk(short(h), `${this.c.ex}/tx/${h}`) : block ? lnk('block ' + block, `${this.c.ex}/block/${block}`) : '';
+    if (mine && isMine(w)) return sendMine(w, TAG[this.ck], `${this.c.ex}/address/${w.a}`, [mine], value, () => tokenStats(this.ck, m), buyLinks(this.ck, m.t), h ? lnk('Tx hash', `${this.c.ex}/tx/${h}`) : tx, m.t && lnk('Chart', `https://dexscreener.com/${this.c.ds}/${m.t}`));
+    const links = [lnk('Ví', `https://debank.com/profile/${w.a}`), m.t && lnk('Chart', `https://dexscreener.com/${this.c.ds}/${m.t}`)].filter(Boolean).join(' · ');
+    const f = await footer(() => tokenStats(this.ck, m), buyLinks(this.ck, m.t), tx);
+    alert(`<b>${title}</b> · ${usd(value)}\n${head(w)}\n${lines.join('\n')}\n⛓ ${this.c.name} · ${clock()} · ${links}\n${f}`, value, w.a);
+  }
+}
+const meta = new LRU(50000);
+const GI = { hl: '🧠', dex: '🧠', proj: '🏗', founder: '👑', manual: '⭐' };
+const head = w => `${GI[w.g[0]]} <b>${esc(w.label)}</b>${w.info ? ` · ${esc(w.info)}` : ''}\n<code>${w.a}</code>`;
+
+// ------------------------------------------------- Blockscout: nhãn, holder ---
+const bsLim = limiter(120), labels = new LRU(20000);
+async function bs(ck, p) {
+  const c = CHAINS[ck]; if (!BSKEY && !c.bs) return null;
+  await bsLim();
+  if (BSKEY) try { return await http(`https://api.blockscout.com/${c.id}/api/v2/${p}?apikey=${BSKEY}`); } catch (e) { if (!c.bs || e.status === 404) throw e; }
+  return http(`https://${c.bs}/api/v2/${p}`);
+}
+const tagText = x => [x?.name, x?.ens_domain_name, ...(x?.metadata?.tags || []).map(t => t.name), ...(x?.public_tags || []).map(t => t.display_name || t.label)].filter(Boolean).join(' | ');
+export async function labelOf(ck, a) {
+  if (!a || a === ZERO) return ''; if (CEX[a]) return CEX[a]; if (ww().has(a)) return ww().get(a).label;
+  const k = ck + a; if (labels.has(k)) return labels.get(k);
+  return once('l' + k, async () => { let t = ''; try { const x = await bs(ck, 'addresses/' + a); if (x) t = (x.metadata?.tags?.[0]?.name || x.public_tags?.[0]?.display_name || x.ens_domain_name || x.name || ''); t = cleanLabel(t); } catch (e) { if (e.status !== 404) return ''; }
+  labels.set(k, t); return t; });
+}
+
+// ------------------------------------------- danh sách 1: top Hyperliquid ---
+export function pickHl(rows, win) {
+  const r = [];
+  for (const x of rows) {
+    const p = Object.fromEntries(x.windowPerformances || []), av = +x.accountValue, m = p[win];
+    if (!m || !isAddr(x.ethAddress) || !(av >= 50000) || !(+m.pnl > 0) || !(+(p.allTime?.pnl || 0) > 0)) continue;
+    r.push({ a: lc(x.ethAddress), pnl: Math.round(+m.pnl), av: Math.round(av), name: cleanLabel(x.displayName).slice(0, 24), mm: +(p.month?.vlm || 0) / av > 300 ? 1 : 0 }); // quay vòng quá nhiều = bot tạo lập thị trường
+  }
+  return r.sort((a, b) => b.pnl - a.pnl).slice(0, 1500);
+}
+export function hlTop(l, win, n, hideMM) {
+  const T = { day: '24h', week: '7 ngày', month: '30 ngày', allTime: 'tất cả' }[win];
+  return l.filter(x => !hideMM || !x.mm).slice(0, n).map((x, i) => ({ a: x.a, label: `HL Top #${i + 1}${x.name ? ' ' + x.name : ''}`, info: `lãi ${T} ${usd(x.pnl)}, vốn ${usd(x.av)}` }));
+}
+// File bảng xếp hạng nặng khoảng 40 MB: đọc cuốn chiếu để không tốn RAM
+async function* leaderboardRows() {
+  const r = await fetch('https://stats-data.hyperliquid.xyz/Mainnet/leaderboard', { signal: AbortSignal.timeout(180000) });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  const td = new TextDecoder(); let buf = '', depth = 0, start = -1, i = 0, str = false, begun = false;
+  for await (const ch of r.body) {
+    net.in += r.headers.get('content-encoding') ? ch.length / 3 : ch.length;
+    buf += td.decode(ch, { stream: true });
+    if (!begun) { const p = buf.indexOf('['); if (p < 0) continue; begun = true; i = p + 1; }
+    for (; i < buf.length; i++) {
+      const c = buf[i];
+      if (str) { if (c === '\\') { if (i + 1 >= buf.length) break; i++; } else if (c === '"') str = false; continue; }
+      if (c === '"') str = true; else if (c === '{') { if (!depth++) start = i; } else if (c === '}') { if (!--depth) { yield JSON.parse(buf.slice(start, i + 1)); start = -1; } }
+      else if (c === ']' && !depth) return;
+    }
+    if (start > 0) { buf = buf.slice(start); i -= start; start = 0; } else if (start < 0) { buf = buf.slice(i); i = 0; }
+  }
+}
+export async function refreshHl() {
+  const rows = [];
+  for await (const x of leaderboardRows()) if (+x.accountValue >= 50000) rows.push(x);
+  const l = Object.fromEntries(['day', 'week', 'month', 'allTime'].map(w => [w, pickHl(rows, w)]));
+  if (!l.month.length) throw new Error('bảng xếp hạng trống');
+  S.lists.hl = l; S.ts.hl = now(); rebuild(); save(); log('Hyperliquid:', l.month.length, 'ví');
+}
+
+// ---------------------------------- danh sách 2: smart money DEX tự chấm điểm ---
+const gtLim = limiter(20);
+const GT = p => gtLim().then(() => http('https://api.geckoterminal.com/api/v2/' + p));
+export function poolPnl(trades, px) {
+  const m = {};
+  for (const { attributes: t } of trades) {
+    const a = lc(t.tx_from_address); if (!isAddr(a)) continue;
+    const o = m[a] ||= { bu: 0, bt: 0, su: 0, st: 0, n: 0 }; o.n++;
+    if (t.kind === 'buy') { o.bu += +t.volume_in_usd; o.bt += +t.to_token_amount; } else { o.su += +t.volume_in_usd; o.st += +t.from_token_amount; }
+  }
+  const r = [];
+  for (const a in m) {
+    const o = m[a]; if (o.bu < 500 || o.n > 40 || !o.bt) continue; // chỉ tính người MUA thật, loại bot giao dịch liên tục
+    const sold = Math.min(1, o.bt / Math.max(o.st, 1e-18)); // bán nhiều hơn số mua trong cửa sổ -> chỉ tính phần đã mua
+    r.push({ a, buy: o.bu, pnl: o.su * sold + Math.max(0, o.bt - o.st) * px - o.bu });
+  }
+  return r;
+}
+export function rankDex() {
+  const cut = now() - 21 * 864e5, r = [];
+  for (const a in S.dexPnl) {
+    const e = Object.entries(S.dexPnl[a]).filter(([, v]) => v[2] > cut); if (!e.length) { delete S.dexPnl[a]; continue; }
+    S.dexPnl[a] = Object.fromEntries(e);
+    const win = e.filter(([, v]) => v[0] > 0).length, pnl = e.reduce((s, [, v]) => s + v[0], 0);
+    if (e.length >= 2 && win / e.length >= 0.6 && win >= 2 && pnl >= 1000 && !CEX[a]) r.push({ a, pnl, win, n: e.length });
+  }
+  r.sort((x, y) => y.pnl - x.pnl);
+  S.lists.dex = r.slice(0, 1000).map((x, i) => ({ a: x.a, label: `DEX Smart #${i + 1}`, info: `lãi ${usd(x.pnl)}, thắng ${x.win}/${x.n} kèo` }));
+}
+export async function refreshDex() {
+  let pools = 0;
+  for (const ck in CHAINS) {
+    const c = CHAINS[ck]; if (!c.gt || !chainUsed(ck)) continue;
+    let d; try { d = (await GT(`networks/${c.gt}/trending_pools?page=1`)).data || []; } catch (e) { log('geckoterminal', ck, e.message); continue; }
+    const pick = d.filter(p => +p.attributes.reserve_in_usd > 50000 && +p.attributes.volume_usd?.h24 > 100000 && +p.attributes.price_change_percentage?.h24 > 20).slice(0, 6);
+    for (const p of pick) try {
+      const t = (await GT(`networks/${c.gt}/pools/${p.attributes.address}/trades?trade_volume_in_usd_greater_than=300`)).data || [];
+      const base = p.relationships?.base_token?.data?.id?.split('_').pop() || p.attributes.address; pools++;
+      for (const x of poolPnl(t, +p.attributes.base_token_price_usd)) { const o = S.dexPnl[x.a] ||= {}, k = ck + base.slice(0, 12); if (!o[k] || Math.abs(x.pnl) > Math.abs(o[k][0])) o[k] = [Math.round(x.pnl), Math.round(x.buy), now()]; }
+    } catch (e) { log('geckoterminal pool', ck, e.message); }
+  }
+  // Giữ file gọn: tối đa 20.000 ví ứng viên
+  const ks = Object.keys(S.dexPnl);
+  if (ks.length > 20000) { const best = a => Math.max(...Object.values(S.dexPnl[a]).map(v => v[0])); const keep = new Set(ks.map(a => [a, best(a)]).sort((x, y) => y[1] - x[1]).slice(0, 15000).map(x => x[0])); for (const a of ks) if (!keep.has(a)) delete S.dexPnl[a]; }
+  rankDex(); S.ts.dex = now(); rebuild(); save(); log('DEX: xét', pools, 'pool, ứng viên', Object.keys(S.dexPnl).length, ', đạt chuẩn', S.lists.dex.length);
+}
+
+// ------------------------------------------ danh sách 3: ví dự án top CMC ---
+const SKIP_HOLD = /^(W?ETH|W?BNB|W?BTC|WBTC|CBBTC|BTCB|.*USD.*|DAI|.*STETH|WEETH|RETH|CBETH|PAXG|XAUT)$/i;
+export async function refreshCoins() {
+  const coins = [], sup = {}; let total = 0, src = 'CoinMarketCap'; // sup: tổng cung tối đa theo ký hiệu = FDV / giá
+  const fd = (sym, f, p) => { const k = String(sym).toUpperCase(); if (f > 0 && p > 0) sup[k] ??= f / p; };
+  const put = (rank, sym, name, ck, a) => { if (ck && isAddr(a)) coins.push({ rank, sym: cleanSym(sym), name, ck, a: lc(a), key: ck + ':' + lc(a) }); };
+  try {
+    for (let start = 1; start <= 1000; start += 100) {
+      const j = await retry(() => http(`https://pro-api.coinmarketcap.com/public-api/v3/cryptocurrency/listings/latest?start=${start}&limit=100&convert=USD`), 5, 4000);
+      const d = Array.isArray(j.data) ? j.data : []; if (!d.length) break;
+      d.forEach((x, i) => { total++; const q = Array.isArray(x.quote) ? x.quote[0] : x.quote?.USD; fd(x.symbol, +q?.fully_diluted_market_cap || +q?.market_cap, +q?.price); put(x.cmc_rank || start + i, x.symbol, x.name, platformKey(x.platform), x.platform?.token_address); }); await sleep(2500);
+    }
+    if (total < 100) throw new Error('CMC trả về trống');
+  } catch (e) {
+    log('CMC lỗi, chuyển sang CoinGecko:', e.message); src = 'CoinGecko'; coins.length = 0; total = 0;
+    const pl = Object.fromEntries((await retry(() => http('https://api.coingecko.com/api/v3/coins/list?include_platform=true', {}, 60000), 4, 15000)).map(x => [x.id, x.platforms || {}]));
+    for (let p = 1; p <= 4; p++) {
+      await sleep(12000);
+      for (const x of await retry(() => http(`https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=250&page=${p}`), 4, 20000)) {
+        total++; fd(x.symbol, +x.fully_diluted_valuation || +x.market_cap, +x.current_price); for (const [k, a] of Object.entries(pl[x.id] || {})) { const ck = platformKey(k); if (ck && isAddr(a)) { put(x.market_cap_rank || total, x.symbol.toUpperCase(), x.name, ck, a); break; } }
+      }
+    }
+  }
+  if (!coins.length) throw new Error('không lấy được danh sách coin');
+  S.coins = coins; S.sup = sup; S.ts.coins = now(); S.coinSrc = src; known = new Set(coins.map(c => c.key)); rebuild(); save(); log(src, total, 'coin,', coins.length, 'có contract EVM');
+}
+export async function coinWallets(c) {
+  const w = [], add = (a, role) => { a = lc(a); if (isAddr(a) && a !== ZERO && !/^0x0{30}/.test(a) && !a.endsWith('dead') && a !== c.a && !CEX[a] && !w.some(x => x.a === a)) w.push({ a, role }); };
+  const rpc = (scanners[c.ck] ||= new Scanner(c.ck)).rpc; let fail = false;
+  try { const r = await rpc.call('eth_call', [{ to: c.a, data: '0x8da5cb5b' }, 'latest']); if (r?.length === 66) add(unpad(r), 'Owner'); } catch (e) { if (!e.rpc) fail = true; }
+  try { const x = await bs(c.ck, 'addresses/' + c.a); if (x?.creator_address_hash) add(x.creator_address_hash, 'Deployer'); } catch (e) { if (e.status !== 404) fail = true; }
+  if (!SKIP_HOLD.test(c.sym)) try {
+    const x = await bs(c.ck, `tokens/${c.a}/holders`), items = x?.items || [];
+    const sup = +(items[0]?.token?.total_supply || (items.length ? (await bs(c.ck, 'tokens/' + c.a))?.total_supply : 0) || 0);
+    items.slice(0, 25).forEach((it, i) => {
+      const h = it.address || {}, t = tagText(h), pct = sup ? +it.value / sup * 100 : 0;
+      if (CEX_RE.test(t) || /pool|pair|uniswap|pancake|curve|balancer|bridge|gateway|escrow|burn|null/i.test(t)) return;
+      const team = /safe|multisig|gnosis|treasury|timelock|vesting|foundation|dao|team|lock|proxy/i.test(t);
+      if (h.is_contract && !team) return; if (sup && pct < 0.5) return;
+      add(h.hash, `${team ? 'Quỹ/Multisig' : 'Ví lớn'} #${i + 1}${pct ? ` (${pct.toFixed(1)}%)` : ''}`);
+    });
+  } catch (e) { if (e.status !== 404) fail = true; }
+  return { w: w.slice(0, 10), t: fail && !w.length ? now() - 6.5 * 864e5 : now() }; // lỗi mạng thì nửa ngày sau thử lại
+}
+async function projectLoop() {
+  for (;;) {
+    try { if (!S.sup || now() - (S.ts.coins || 0) > 864e5) await refreshCoins(); } catch (e) { log('Danh sách coin:', e.message); await sleep(120000); continue; }
+    const need = Math.max(0, ...users().filter(u => u.groups.proj && !u.paused).map(u => u.n.proj));
+    const c = S.coins.slice(0, need).find(c => now() - (S.coinWallets[c.key]?.t || 0) > 7 * 864e5);
+    if (!c) { await sleep(15000); continue; }
+    try { S.coinWallets[c.key] = await coinWallets(c); } catch (e) { S.coinWallets[c.key] = { w: S.coinWallets[c.key]?.w || [], t: now() - 6.5 * 864e5 }; }
+    rebuildSoon(); save(); await sleep(300);
+  }
+}
+
+// ------------------------------------------------- Hyperliquid real-time ---
+const hlLim = limiter(SHARED ? 600 : 1000); // giới hạn của HL là 1200 điểm/phút
+const info = async (body, w) => { await hlLim(w); return post('https://api.hyperliquid.xyz/info', body); };
+export const HL = { up: 0, subs: 0, lastMsg: 0, names: {}, mids: {}, agg: new Map(), cool: new Map(), startT: now() };
+export async function hlCoins() {
+  const l = [];
+  const perp = async dex => { const [m, c] = await info({ type: 'metaAndAssetCtxs', ...(dex && { dex }) }, 20); m.universe.forEach((u, i) => { if (!u.isDelisted) l.push([u.name, +c[i]?.dayNtlVlm || 0]); }); };
+  await perp('');
+  try { const [m, c] = await info({ type: 'spotMetaAndAssetCtxs' }, 20), tk = Object.fromEntries(m.tokens.map(t => [t.index, t.name])); const v = Object.fromEntries(c.map(x => [x.coin, +x.dayNtlVlm || 0])); for (const u of m.universe) { HL.names[u.name] = u.tokens.map(t => tk[t]).join('/'); l.push([u.name, v[u.name] || 0]); } } catch (e) { log('HL spot:', e.message); }
+  try { for (const d of await info({ type: 'perpDexs' }, 20)) if (d?.name) try { await perp(d.name); } catch {} } catch (e) { log('HL dex phụ:', e.message); }
+  const core = l.filter(x => !x[0].includes(':') && !HL.names[x[0]]), rest = l.filter(x => !core.includes(x)).sort((a, b) => b[1] - a[1]); // tối đa 1000 kênh/IP
+  return [...core, ...rest].slice(0, 950).map(x => x[0]);
+}
+const hlSeen = new LRU(20000);
+const hlAct = new LRU(20000); // ví nào thực sự có dùng Hyperliquid
+const hlRep = new LRU(5000);
+function hlDup(a, dep, v) { // cùng một khoản nạp/rút có thể thấy ở cả Arbitrum lẫn Hyperliquid -> báo một lần
+  const k = a + dep, h = hlRep.get(k); if (h && now() - h.t < 3 * 36e5 && Math.abs(h.v - v) <= Math.max(2, v * 0.02)) { hlRep.delete(k); return true; }
+  hlRep.set(k, { t: now(), v }); return false;
+}
+async function usesHl(w) {
+  if (W.get(w.a)?.some(u => rt(u).W.get(w.a)?.g.includes('hl'))) return true;
+  const h = hlAct.get(w.a); if (h && now() - h.t < (h.on ? 7 * 864e5 : 12 * 36e5)) return h.on;
+  const p = await info({ type: 'clearinghouseState', user: w.a }, 2), q = await info({ type: 'spotClearinghouseState', user: w.a }, 2);
+  const on = +p?.marginSummary?.accountValue > 1 || (q?.balances || []).some(b => +b.total > 0); hlAct.set(w.a, { t: now(), on }); return on;
+}
+export function onTrade(t) {
+  if (t.time < now() - 60000) return;
+  for (const [i, u] of (t.users || []).entries()) {
+    const a = lc(u); if (!W.has(a)) continue; hlAct.set(a, { t: now(), on: true });
+    const id = `${t.time}${t.coin}${t.tid}${i}`; if (hlSeen.has(id)) continue; hlSeen.set(id, 1);
+    watchers(a, 'hl', () => { // mỗi người có mức tiền riêng nên cộng dồn riêng
+      const uid = me().id, side = i ? 'A' : 'B', k = `${uid}|${a}|${t.coin}|${side}`, o = HL.agg.get(k) || { uid, a, coin: t.coin, side, sz: 0, ntl: 0, first: t.time };
+      o.sz += +t.sz; o.ntl += t.sz * t.px; o.last = now(); HL.agg.set(k, o);
+    });
+  }
+}
+export async function hlFlush() {
+  for (const [k, o] of HL.agg) {
+    const u = S.users[o.uid]; if (!u) { HL.agg.delete(k); continue; }
+    as(u, () => {
+      const w = ww().get(o.a), idle = now() - o.last; if (!active(w, 'hl')) { HL.agg.delete(k); return; }
+      if (o.ntl < minFor(w, 'hl')) { if (idle > 600000) HL.agg.delete(k); return; } // lệnh chia nhỏ (TWAP) được cộng dồn
+      if (idle < 12000 && now() - o.first < 45000) return;
+      if (now() - (HL.cool.get(k) || 0) < 300000) return; // cùng ví cùng coin: tối đa 1 tin mỗi 5 phút, cộng dồn
+      HL.agg.delete(k); HL.cool.set(k, now()); if (HL.cool.size > 5000) for (const [x, t] of HL.cool) if (now() - t > 600000) HL.cool.delete(x);
+      if (evOn(w, 'perp')) hlReport(w, o).catch(e => log('HL báo lệnh:', e.message));
+    });
+  }
+}
+// Nhiều người cùng theo dõi một ví: chỉ hỏi Hyperliquid một lần
+const hlMemo = new LRU(500);
+const once = (k, fn) => { const h = hlMemo.get(k); if (h && now() - h.t < 20000) return h.p; const p = fn(); hlMemo.set(k, { t: now(), p }); return p; };
+const DIR = { 'Open Long': '🟢 MỞ LONG', 'Close Long': '🔴 ĐÓNG LONG', 'Open Short': '🔻 MỞ SHORT', 'Close Short': '🟩 ĐÓNG SHORT', 'Long > Short': '🔄 ĐẢO LONG → SHORT', 'Short > Long': '🔄 ĐẢO SHORT → LONG', Buy: '🟢 MUA SPOT', Sell: '🔴 BÁN SPOT' };
+const realHash = h => HASH.test(h || '') && !/^0x0+$/.test(h);
+async function hlReport(w, o) {
+  const nm = HL.names[o.coin] || o.coin, spot = !!HL.names[o.coin] || o.coin.includes('/'); let dir = spot ? (o.side === 'B' ? 'Buy' : 'Sell') : null, pnl = 0, pos = null, liq = false, hash = '';
+  try {
+    const f = (await once(`f${o.a}${o.coin}${o.side}${o.first}`, () => info({ type: 'userFillsByTime', user: o.a, startTime: o.first - 1000, aggregateByTime: true }, 40))).filter(x => x.coin === o.coin && x.side === o.side);
+    hash = [...f].sort((x, y) => y.sz * y.px - x.sz * x.px).find(x => realHash(x.hash))?.hash || '';
+    const c = {}; for (const x of f) { pnl += +x.closedPnl; c[x.dir] = (c[x.dir] || 0) + x.sz * x.px; if (x.liquidation && lc(x.liquidation.liquidatedUser || o.a) === o.a) liq = true; }
+    dir = Object.entries(c).sort((a, b) => b[1] - a[1])[0]?.[0] || dir;
+  } catch (e) { log('HL fills:', e.message); }
+  if (!spot) try { const dex = o.coin.includes(':') ? o.coin.split(':')[0] : undefined; pos = (await once(`p${o.a}${dex || ''}`, () => info({ type: 'clearinghouseState', user: o.a, ...(dex && { dex }) }, 2))).assetPositions.find(p => p.position.coin === o.coin)?.position || false; } catch {}
+  const L = [`💵 ${num(o.sz)} ${esc(nm)} @ ${price(o.ntl / o.sz)} = <b>${usd(o.ntl)}</b>`];
+  if (Math.abs(pnl) >= 1) L.push(`${pnl > 0 ? '✅ Chốt lãi' : '❌ Chốt lỗ'} ${usd(pnl)}`);
+  if (pos) L.push(`📌 Đang giữ ${+pos.szi > 0 ? 'LONG' : 'SHORT'} ${usd(+pos.positionValue)} · x${pos.leverage?.value} · vào ${price(+pos.entryPx)} · ${+pos.unrealizedPnl >= 0 ? 'lãi' : 'lỗ'} tạm ${usd(+pos.unrealizedPnl)}${pos.liquidationPx ? ` · thanh lý ${price(+pos.liquidationPx)}` : ''}`);
+  else if (pos === false && dir?.startsWith('Close')) L.push('📌 Đã đóng hết vị thế');
+  const t = liq ? '💥 BỊ THANH LÝ' : DIR[dir] || (o.side === 'B' ? '🟢 MUA' : '🔴 BÁN');
+  await hlSend(w, `${t} ${esc(nm)}`, L, o.ntl, () => hlCoinStats(o.coin), o.coin, hash, 'lệnh TWAP hoặc chưa có mã');
+}
+async function hlSend(w, title, L, v, get, coin, hash, none = '') {
+  const name = HL.names[coin] || coin, buy = [['Hyperliquid', 'https://app.hyperliquid.xyz/trade/' + name.split('/').map(encodeURIComponent).join('/')]];
+  if (isMine(w)) return sendMine(w, 'HYPERLIQUID', 'https://hypurrscan.io/address/' + w.a, [`<b>${title}</b>`, ...L], v, get, buy, realHash(hash) ? lnk('Tx hash', 'https://app.hyperliquid.xyz/explorer/tx/' + hash) : '', lnk('Chart', buy[0][1]));
+  const f = await footer(get, buy, realHash(hash) ? lnk(short(hash), 'https://app.hyperliquid.xyz/explorer/tx/' + hash) : none);
+  alert(`<b>${title}</b> · ${usd(v)}\n${head(w)}\n${L.join('\n')}\n⛓ Hyperliquid · ${clock()} · ${lnk('Ví', 'https://hypurrscan.io/address/' + w.a)} · ${lnk('DeBank', 'https://debank.com/profile/' + w.a)}\n${f}`, v, w.a);
+}
+// Tin nạp/rút/staking trên Hyperliquid: tìm thị trường ứng với token được chuyển
+function ledgerCoin(d) {
+  const tk = d.type === 'cStakingTransfer' ? 'HYPE' : d.token || 'USDC'; if (/^USD(C|T0?|E|H)$/.test(tk)) return ['USDC/USD', async () => ({ p: 1, ...(await baseStats())[statSym(tk)] || {} })];
+  const spot = Object.keys(HL.names).find(k => HL.names[k] === tk + '/USDC') || (tk === 'HYPE' ? 'HYPE' : null); return [spot || tk, () => hlCoinStats(spot || tk)];
+}
+export function ledgerText(a, d, hype) {
+  const u = +d.usdc || +d.usdcValue || 0, me = lc(d.user) === a, tk = d.token ? `${num(+d.amount)} ${cleanSym(d.token)}` : `${num(u)} USDC`;
+  switch (d.type) {
+    case 'deposit': return ['ledger', '📥 NẠP TIỀN VÀO HYPERLIQUID', `💵 ${tk}`, u];
+    case 'withdraw': return ['ledger', '📤 RÚT TIỀN KHỎI HYPERLIQUID', `💵 ${tk}`, u];
+    case 'internalTransfer': case 'spotTransfer': case 'send': {
+      const from = lc(d.user), to = lc(d.destination); if (!d.destination || from === to) return null;
+      const peer = me ? to : from; return ['ledger', me ? '📤 CHUYỂN TIỀN (Hyperliquid)' : '📥 NHẬN TIỀN (Hyperliquid)', `💵 ${tk}${d.token ? ` ≈ ${usd(u)}` : ''}\n${me ? '➡️ Đến' : '⬅️ Từ'}: <a href="https://hypurrscan.io/address/${peer}">${esc(ww().get(peer)?.label || (peer.startsWith('0x20000000') || peer === '0x' + '2'.repeat(40) ? 'Cầu sang HyperEVM' : short(peer)))}</a>`, u];
+    }
+    case 'cStakingTransfer': { const v = +d.amount * hype; return ['stake', d.isDeposit ? '🥩 STAKE HYPE' : '🔓 UNSTAKE HYPE', `💵 ${num(+d.amount)} HYPE ≈ ${usd(v)}`, v]; }
+    case 'vaultDeposit': case 'vaultCreate': return ['stake', '🏛 GỬI VÀO VAULT', `💵 ${num(u)} USDC`, u];
+    case 'vaultWithdraw': return ['stake', '🏛 RÚT KHỎI VAULT', `💵 ${num(+d.netWithdrawnUsd || +d.requestedUsd)} USDC`, +d.netWithdrawnUsd || +d.requestedUsd];
+    case 'liquidation': return ['ledger', '💥 BỊ THANH LÝ', `💵 Vị thế ${usd(+d.liquidatedNtlPos)}`, +d.liquidatedNtlPos];
+  }
+  return null;
+}
+async function ledgerLoop() {
+  const last = new Map();
+  for (;;) {
+    let n = 0;
+    try { HL.mids = await info({ type: 'allMids' }, 2); } catch {}
+    const score = new Map(); // ví được ai đó đánh dấu ưa thích thì xem trước
+    for (const u of users()) as(u, () => { for (const w of ww().values()) if (active(w, 'hl') && !w.g.every(g => g === 'proj')) score.set(w.a, Math.max(score.get(w.a) || 0, cfg(w.a).fav ? 1 : 0)); });
+    const l = [...score].sort((x, y) => y[1] - x[1]).map(([a]) => ({ a }));
+    for (const w of l) {
+      try { if (!await usesHl(w)) continue; } catch { continue; } // ví không dùng Hyperliquid -> khỏi tốn lượt gọi
+      n++; const s = last.get(w.a) || now(); if (!last.has(w.a)) { last.set(w.a, s); continue; }
+      try {
+        const r = await info({ type: 'userNonFundingLedgerUpdates', user: w.a, startTime: s + 1 }, 30); let mx = s;
+        for (const x of r || []) {
+          mx = Math.max(mx, x.time);
+          if (/^(deposit|withdraw)$/.test(x.delta.type) && hlDup(w.a, x.delta.type === 'deposit', +x.delta.usdc)) continue;
+          watchers(w.a, 'hl', v => {
+            const m = ledgerText(v.a, x.delta, +HL.mids.HYPE || 0); if (!m || !evOn(v, m[0])) return;
+            if (m[3] >= minFor(v, v.g.includes('hl') ? 'hl' : 'evm') || (m[0] === 'stake' && cfg(v.a).min === undefined && m[3] >= me().min.smart)) { const [coin, st] = ledgerCoin(x.delta); hlSend(v, m[1], [m[2]], m[3], st, coin === 'USDC/USD' ? 'HYPE/USDC' : coin, x.hash).catch(e => log('HL báo:', e.message)); }
+          });
+        }
+        last.set(w.a, mx);
+      } catch (e) { await sleep(3000); }
+    }
+    await sleep(n ? 5000 : 20000);
+  }
+}
+async function hlLoop() {
+  for (let fails = 0; ; fails++) {
+    let coins; try { coins = await hlCoins(); } catch (e) { HL.err = e.message; await sleep(15000); continue; }
+    await new Promise(res => {
+      const ws = new WebSocket('wss://api.hyperliquid.xyz/ws'); let done = false, seen = now(), born = now(), ping;
+      const end = () => { if (done) return; done = true; clearInterval(ping); HL.up = 0; try { ws.close(); } catch {} res(); };
+      ws.onopen = async () => {
+        HL.up = now(); HL.err = ''; HL.subs = coins.length;
+        ping = setInterval(() => { try { ws.send('{"method":"ping"}'); } catch {} if (now() - seen > 60000 || now() - born > 6 * 36e5) end(); }, 20000); // 6 giờ nối lại một lần để nhận coin mới niêm yết
+        for (let i = 0; i < coins.length && !done; i++) { ws.send(JSON.stringify({ method: 'subscribe', subscription: { type: 'trades', coin: coins[i] } })); if (i % 25 === 24) await sleep(1000); }
+        fails = 0;
+      };
+      ws.onmessage = m => { seen = HL.lastMsg = now(); net.in += m.data.length + 60; try { const j = JSON.parse(m.data); if (j.channel === 'trades') j.data.forEach(onTrade); else if (j.channel === 'error') { HL.err = String(j.data).slice(0, 120); } } catch {} };
+      ws.onerror = () => { HL.err = 'mất kết nối'; end(); }; ws.onclose = end;
+    });
+    await sleep(Math.min(60000, 3000 * 2 ** Math.min(fails, 5)));
+  }
+}
+
+// --------------------------------------------------------- menu Telegram ---
+export const scanners = {};
+const on = b => b ? '✅' : '⬜';
+const EVN = { perp: 'Lệnh Hyperliquid', buy: 'Mua DEX', sell: 'Bán DEX', swap: 'Swap khác', transfer: 'Chuyển/nhận tiền', cex: 'Nạp/rút sàn', stake: 'Staking / LP / vault', ledger: 'Nạp/rút Hyperliquid' };
+const GRN = { hl: '🧠 Top Hyperliquid', dex: '🧠 Smart money DEX', proj: '🏗 Dự án top CMC', founder: '👑 Founder', manual: '⭐ Ví tự thêm' };
+const MIN = { hl: 'Lệnh Hyperliquid', smart: 'Smart money trên DEX/EVM', proj: 'Dự án + founder', manual: 'Ví tự thêm' };
+const cnt = g => [...ww().values()].filter(w => w.g.includes(g)).length;
+const NS = { hl: [20, 50, 100, 200, 300, 500], dex: [20, 50, 100, 200, 500], proj: [50, 100, 200, 500, 1000] };
+export const setBotName = n => { botName = n; };
+export function menu(p = 'main') {
+  const b = (text, d) => ({ text, callback_data: d }), back = [b('⬅️ Quay lại', 'p:main')];
+  const chunk = (l, n) => l.reduce((r, x, i) => (i % n ? r[r.length - 1].push(x) : r.push([x]), r), []);
+  if (p === 'main') return { t: `<b>🛰 BOT THEO DÕI VÍ</b> ${me().paused ? '⏸ ĐANG TẠM DỪNG' : '🟢 đang chạy'}\n\nĐang theo dõi <b>${ww().size}</b> ví:\n${Object.keys(GRN).map(g => `${GRN[g]}: ${me().groups[g] ? cnt(g) : 'tắt'}`).join('\n')}\n\nĐã báo ${me().sent} tin. Gửi tin về: ${me().chat ? esc(me().chat) : 'chat này'}`,
+    k: [[b('🎚 Số lượng ví', 'p:n'), b('💰 Mức tiền báo', 'p:min')], [b('🔔 Loại tin', 'p:ev'), b('⛓ Mạng', 'p:ch')], [b('👛 Danh sách ví', 'lv:my:0'), b('🩺 Tình trạng', 'p:st')], ...(isOwner() ? [[b(`👥 Người dùng (${users().length})`, 'us')]] : []), [b(me().paused ? '▶️ Chạy lại' : '⏸ Tạm dừng', 'pause')]] };
+  if (p === 'n') return { t: `<b>👛 SỐ LƯỢNG VÍ</b>\n\n${GRN.hl}: <b>${me().n.hl}</b> ví, xếp theo lãi ${{ day: '24h', week: '7 ngày', month: '30 ngày', allTime: 'tất cả' }[me().hlWin]}\n${GRN.dex}: tối đa <b>${me().n.dex}</b> ví (hiện có ${S.lists.dex.length} ví đạt chuẩn)\n${GRN.proj}: <b>${me().n.proj}</b> coin, mỗi coin ${me().perCoin} ví\n\nMuốn số lẻ thì nhắn, ví dụ:\n<code>/soluong hl 150</code>\n<code>/soluong dex 80</code>\n<code>/soluong duan 750</code>\n<code>/soluong moicoin 2</code>`,
+    k: [...['hl', 'dex', 'proj'].flatMap(g => [[b(`${on(me().groups[g])} ${GRN[g]}`, 'g:' + g)], NS[g].map(n => b((me().n[g] === n ? '• ' : '') + n, `n:${g}:${n}`))]), [b(`${on(me().groups.founder)} ${GRN.founder}`, 'g:founder'), b(`${on(me().hideMM)} Bỏ bot tạo lập`, 'mm')], [['day', '24h'], ['week', '7d'], ['month', '30d'], ['allTime', 'Tất cả']].map(([w, t]) => b((me().hlWin === w ? '• ' : '') + 'HL ' + t, 'hw:' + w)), back] };
+  if (p === 'min') return { t: `<b>💰 CHỈ BÁO KHI GIAO DỊCH TỪ</b>\n\n${Object.keys(MIN).map(m => `${MIN[m]}: <b>${usd(me().min[m])}</b>`).join('\n')}\n\nMuốn số khác thì nhắn, ví dụ:\n<code>/min hl 250000</code>\n<code>/min smart 5000</code>\n<code>/min duan 100000</code>\n<code>/min vitoi 500</code>`,
+    k: [...Object.keys(MIN).map(m => [b('➖ ' + { hl: 'Hyperliquid', smart: 'DEX', proj: 'Dự án', manual: 'Ví của tôi' }[m], `mn:${m}:-`), b(usd(me().min[m]), 'p:min'), b('➕', `mn:${m}:+`)]), back] };
+  if (p === 'ev') return { t: '<b>🔔 LOẠI TIN MUỐN NHẬN</b>', k: [...chunk(Object.keys(EVN).map(e => b(`${on(me().events[e])} ${EVN[e]}`, 'e:' + e)), 2), back] };
+  if (p === 'ch') return { t: '<b>⛓ MẠNG ĐANG QUÉT</b>', k: [...chunk(Object.keys(CHAINS).map(c => b(`${on(!me().chainsOff.includes(c))} ${CHAINS[c].name}`, 'c:' + c)), 2), back] };
+  if (p === 'my') return listPage('my', 0);
+  if (p === 'st') {
+    const ago = t => t ? `${Math.round((now() - t) / 60000)} phút trước` : 'chưa có';
+    const done = S.coins.slice(0, me().n.proj).filter(c => S.coinWallets[c.key]).length, tot = Math.min(me().n.proj, S.coins.length);
+    return { t: `<b>🩺 TÌNH TRẠNG</b>\n\nHyperliquid: ${HL.up ? `🟢 nghe ${HL.subs} thị trường` : '🔴 đang nối lại'}${HL.err ? ` (${esc(HL.err)})` : ''}\nTop Hyperliquid: cập nhật ${ago(S.ts.hl)}\nSmart money DEX: cập nhật ${ago(S.ts.dex)}, ${Object.keys(S.dexPnl).length} ví đang chấm điểm\nDự án: đã dò ${done}/${tot} coin có contract EVM (${esc(S.coinSrc || '...')})\nTin đang chờ gửi: ${rt().q.length}\nBăng thông: khoảng ${Math.round(netMonth())} GB/tháng (giữ dưới ${NET_GB})${net.f > 1.05 ? `, đang giãn nhịp ${net.f.toFixed(1)} lần` : ''}\n\n${Object.keys(CHAINS).map(k => { const s = scanners[k]; if (me().chainsOff.includes(k)) return `⬜ ${CHAINS[k].name}: tắt`; const ok = s?.okAt && now() - s.okAt < 180000; return `${ok ? s.natErr ? '🟡' : '🟢' : '🔴'} ${CHAINS[k].name}${ok ? (s.natErr ? ': chưa đọc được coin gốc' : s.took > 60000 ? `: ${Math.round(s.took / 1000)}s/vòng` : '') : ': ' + esc(redact(s?.err || '').slice(0, 60))}${s?.skipped ? ` (bỏ lỡ ${s.skipped} block)` : ''}`; }).join('\n')}`, k: [[b('🔄 Xem lại', 'p:st')], back] };
+  }
+}
+// ------------------------------------------- danh sách ví + chỉnh từng ví ---
+const MAX_MANUAL = 5000, PER = 10;
+const ADDR_RE = /(?<![0-9a-z])0x[0-9a-f]{40}(?![0-9a-z])/i;
+const ADD_HELP = () => '<b>➕ THÊM VÍ</b>\n\nDán thẳng vào đây, một hay nhiều ví đều được, mỗi dòng một ví, tên có hay không cũng được:\n\n<code>0x... Ví nhà cái AIOZ\n0x... Cá mập 2\n0x...</code>\n\nCó hàng trăm ví thì gửi file .txt hoặc .csv. Tối đa ' + maxManual() + ' ví.';
+const VIEWS = { my: '⭐ Tự thêm', fav: '💛 Ưa thích', hl: '🧠 Hyperliquid', dex: '🧠 DEX', proj: '🏗 Dự án', founder: '👑 Founder', off: '🔇 Đang tắt', q: '🔎 Kết quả tìm' };
+const btn = (text, d) => ({ text, callback_data: d });
+export function parseWallets(text) {
+  const out = new Map();
+  for (const line of String(text).split(/\r?\n/)) {
+    const m = line.match(new RegExp(ADDR_RE, 'gi')); if (!m) continue;
+    const name = m.length > 1 ? '' : line.replace(m[0], ' ').replace(/["'`\t,;|{}\[\]\ufeff]+/g, ' ').replace(/^[\s:=\-–•*.]+|[\s:=\-–•]+$/g, '').replace(/\s+/g, ' ').slice(0, 50);
+    for (const a of m) if (!out.get(lc(a))) out.set(lc(a), name);
+  }
+  return out;
+}
+export function importText(text) {
+  const l = parseWallets(text); if (!l.size) return 'Không thấy địa chỉ ví nào. Địa chỉ đúng có dạng 0x và 40 ký tự.\n\n' + ADD_HELP();
+  let add = 0, old = 0, full = 0, n = Object.keys(me().manual).length;
+  for (const [a, name] of l) {
+    if (a === ZERO) continue;
+    if (me().manual[a]) { old++; if (name) { me().manual[a] = name; if (cfg(a).name) setCfg(a, { name }); } continue; }
+    if (n >= maxManual()) { full++; continue; }
+    delete me().hidden[a]; me().manual[a] = name || cfg(a).name || 'Ví ' + short(a); if (name && cfg(a).name) setCfg(a, { name }); n++; add++;
+  }
+  rebuild(); save(); rt().nav = ['my', 0];
+  if (l.size === 1 && !full) return walletPage([...l.keys()][0], add ? '✅ Đã thêm\n\n' : 'Ví này đã có sẵn\n\n');
+  const p = listPage('my', 0); p.t = `✅ Thêm mới <b>${add}</b> ví${old ? `, ${old} ví đã có sẵn` : ''}${full ? `, bỏ qua ${full} ví vì đủ ${maxManual()}` : ''}.\n\n` + p.t; return p;
+}
+export const exportCsv = () => 'address,name\r\n' + Object.keys(me().manual).map(a => `${a},"${(cfg(a).name || me().manual[a]).replace(/"/g, "'")}"`).join('\r\n');
+function dropWallet(a) { delete me().manual[a]; delete me().cfg[a]; delete me().muted[a]; rebuild(); if (ww().has(a)) me().hidden[a] = 1; }
+export function listPage(v, pg) {
+  if (!VIEWS[v]) v = 'my';
+  let l = [...ww().values()].filter(w => v === 'my' ? w.g.includes('manual') : v === 'fav' ? cfg(w.a).fav : v === 'off' ? isMuted(w.a) : v === 'q' ? rt().find && (lc(w.label).includes(rt().find) || w.a.includes(rt().find)) : w.g.includes(v));
+  if (v === 'my' || v === 'q') l.sort((a, b) => !!cfg(b.a).fav - !!cfg(a.a).fav || a.label.localeCompare(b.label, 'vi', { numeric: true })); else l.sort((a, b) => !!cfg(b.a).fav - !!cfg(a.a).fav);
+  const pages = Math.max(1, Math.ceil(l.length / PER)); pg = Math.max(0, Math.min(pages - 1, +pg || 0)); rt().nav = [v, pg];
+  const k = l.slice(pg * PER, pg * PER + PER).map(w => [btn(`${cfg(w.a).fav ? '⭐ ' : ''}${isMuted(w.a) ? '🔇 ' : ''}${[...w.label].slice(0, 30).join('')} · ${short(w.a)}`, 'w:' + w.a)]);
+  if (pages > 1) k.push([btn('⏮', `lv:${v}:0`), btn('◀️', `lv:${v}:${Math.max(0, pg - 1)}`), btn(`${pg + 1}/${pages}`, `lv:${v}:${pg}`), btn('▶️', `lv:${v}:${Math.min(pages - 1, pg + 1)}`), btn('⏭', `lv:${v}:${pages - 1}`)]);
+  k.push(['my', 'fav', 'off'].map(x => btn((x === v ? '• ' : '') + VIEWS[x], `lv:${x}:0`)), ['hl', 'dex', 'proj', 'founder'].map(x => btn((x === v ? '• ' : '') + VIEWS[x], `lv:${x}:0`)));
+  if (v === 'my' && l.length) k.push([btn('🔊 Bật hết', 'ma:1'), btn('🔇 Tắt hết', 'ma:0')]);
+  k.push([btn('➕ Thêm ví', 'ad'), btn('🔎 Tìm', 'fi'), btn('↩️ Quay lại', 'p:main')]);
+  return { t: `<b>👛 ${VIEWS[v]}</b>: ${l.length} ví\n\n${l.length ? 'Bấm vào một ví để chỉnh riêng.' : v === 'my' ? 'Chưa có ví nào. Dán địa chỉ ví vào đây để thêm.' : 'Trống.'}${v === 'my' ? '\nTải danh sách về: /xuat' : ''}`, k };
+}
+const custom = a => { const c = cfg(a), l = []; if (c.min !== undefined) l.push('từ ' + usd(c.min)); if (c.ev && Object.keys(c.ev).length) l.push('loại tin riêng'); return l.join(', ') || 'theo mức chung'; };
+export function walletPage(a, pre = '') {
+  const w = ww().get(a); if (!w) return listPage(...rt().nav); const c = cfg(a), mute = isMuted(a);
+  const nets = Object.keys(CHAINS).filter(k => netOn(a, k) && !me().chainsOff.includes(k)).map(k => `<a href="${CHAINS[k].ex}/address/${a}">${TAG[k]}</a>`);
+  if (netOn(a, 'hl')) nets.unshift(`<a href="https://hypurrscan.io/address/${a}">HYPERLIQUID</a>`);
+  return { t: `${pre}👛 <b>${esc(w.label)}</b>${w.info ? `\n${esc(w.info)}` : ''}\n<code>${a}</code>\n\n${nets.join(' · ') || '⚠️ Đang tắt hết mạng'}\n\n⚙️ Bộ lọc: ${custom(a)}`,
+    k: [[btn(`⭐ Ưa thích: ${c.fav ? 'Bật' : 'Tắt'}`, 'wf:' + a), btn(`${mute ? '🔇' : '🔊'} Thông báo: ${mute ? 'Tắt' : 'Bật'}`, 'wt:' + a)], [btn('📡 Mạng', 'wn:' + a), btn('⚙️ Bộ lọc', 'wF:' + a)], [btn('✏️ Đổi tên', 'wr:' + a), btn('🗑 Xóa', 'wd:' + a)], [btn('↩️ Quay lại', `lv:${rt().nav[0]}:${rt().nav[1]}`)]] };
+}
+const rows = (l, n) => l.reduce((r, x, i) => (i % n ? r[r.length - 1].push(x) : r.push([x]), r), []);
+export function netPage(a) {
+  const w = ww().get(a); if (!w) return listPage(...rt().nav);
+  return { t: `📡 <b>Mạng của ${esc(w.label)}</b>\n\nChỉ báo giao dịch trên các mạng có ✅.\nMạng có ⛔ đang tắt chung cho cả bot, bật lại ở /menu → Mạng.`,
+    k: [[btn(`${on(netOn(a, 'hl'))} HYPERLIQUID`, `wc:${a}:hl`)], ...rows(Object.keys(CHAINS).map(k => btn(`${me().chainsOff.includes(k) ? '⛔' : on(netOn(a, k))} ${TAG[k]}`, `wc:${a}:${k}`)), 3), [btn('✅ Bật hết', `wa:${a}:1`), btn('⬜ Tắt hết', `wa:${a}:0`)], [btn('📋 Áp dụng cho mọi ví tự thêm', `wA:${a}:n`)], [btn('↩️ Quay lại', 'w:' + a)]] };
+}
+export function filterPage(a) {
+  const w = ww().get(a); if (!w) return listPage(...rt().nav); const c = cfg(a), m = c.min ?? minFor(w, 'evm');
+  return { t: `⚙️ <b>Bộ lọc của ${esc(w.label)}</b>\n\n💰 Chỉ báo từ: <b>${usd(m)}</b>${c.min === undefined ? ` (mức chung${w.g.includes('manual') ? '' : `, lệnh Hyperliquid từ ${usd(minFor(w, 'hl'))}`})` : ' (riêng ví này)'}\n🔔 Loại tin: bấm để bật tắt riêng cho ví này`,
+    k: [[btn('➖', `wm:${a}:-`), btn(usd(m), 'wi:' + a), btn('➕', `wm:${a}:+`)], [btn('⌨️ Nhập số tiền', 'wi:' + a)], ...rows(Object.keys(EVN).map(e => btn(`${on(evOn(w, e))} ${EVN[e]}`, `we:${a}:${e}`)), 2), [btn('♻️ Về mức chung', `wm:${a}:d`)], [btn('📋 Áp dụng cho mọi ví tự thêm', `wA:${a}:f`)], [btn('↩️ Quay lại', 'w:' + a)]] };
+}
+const ask = (t, yes, no) => ({ t, k: [[btn('✅ Đồng ý', yes), btn('❌ Thôi', no)]] });
+function pressWallet(c, x, y) {
+  const done = (p, n = '', f) => { rebuild(); save(); return [typeof p === 'function' ? p() : p, n, f]; };
+  if (c === 'lv') { rt().pending = null; return [listPage(x, y), '']; }
+  if (c === 'ad') return [{ t: ADD_HELP(), k: [[btn('↩️ Quay lại', `lv:${rt().nav[0]}:${rt().nav[1]}`)]] }, ''];
+  if (c === 'fi') { rt().pending = { k: 'find' }; return [{ t: '🔎 Nhắn tên ví hoặc một đoạn địa chỉ cần tìm.', k: [[btn('↩️ Quay lại', `lv:${rt().nav[0]}:${rt().nav[1]}`)]] }, '']; }
+  if (c === 'ma') { for (const a in me().manual) { setCfg(a, { mute: x === '0' || undefined }); if (x === '1') delete me().muted[a]; } return done(() => listPage('my', 0), x === '1' ? 'Đã bật tất cả' : 'Đã tắt tất cả'); }
+  if (!/^w/.test(c)) return null;
+  if (!ww().has(x)) return [listPage(...rt().nav), 'Ví này không còn trong danh sách']; const g = cfg(x);
+  if (c === 'w') { rt().pending = null; return [walletPage(x), '']; }
+  if (c === 'wx') return [walletPage(x), '', true]; // mở từ tin báo -> gửi thành tin mới, giữ nguyên tin báo
+  if (c === 'wf') { setCfg(x, { fav: g.fav ? undefined : true }); return done(() => walletPage(x), g.fav ? 'Đã bỏ ưa thích' : 'Ưa thích: lên đầu danh sách, không bao giờ bị lược tin'); }
+  if (c === 'wt') { const m = isMuted(x); delete me().muted[x]; setCfg(x, { mute: m ? undefined : true }); return done(() => walletPage(x), m ? 'Đã bật thông báo' : 'Đã tắt thông báo'); }
+  if (c === 'wn') return [netPage(x), ''];
+  if (c === 'wc' && (y === 'hl' || CHAINS[y])) { const o = new Set(g.off || []); o.has(y) ? o.delete(y) : o.add(y); setCfg(x, { off: o.size ? [...o] : undefined }); return done(() => netPage(x)); }
+  if (c === 'wa') { setCfg(x, { off: y === '1' ? undefined : ['hl', ...Object.keys(CHAINS)] }); return done(() => netPage(x)); }
+  if (c === 'wF') { rt().pending = null; return [filterPage(x), '']; }
+  if (c === 'we' && y in EVN) { const e = { ...(g.ev || {}), [y]: !evOn(ww().get(x), y) }; if (e[y] === me().events[y]) delete e[y]; setCfg(x, { ev: Object.keys(e).length ? e : undefined }); return done(() => filterPage(x)); }
+  if (c === 'wm') {
+    if (y === 'd') { setCfg(x, { min: undefined, ev: undefined }); return done(() => filterPage(x), 'Đã về mức chung'); }
+    const m = g.min ?? minFor(ww().get(x), 'evm'), n = y === '+' ? LAD.find(v => v > m) ?? m : [...LAD].reverse().find(v => v < m) ?? 0; setCfg(x, { min: n }); return done(() => filterPage(x));
+  }
+  if (c === 'wi') { rt().pending = { k: 'min', a: x }; return [{ t: `💰 Nhắn số tiền tối thiểu (USD) cho <b>${esc(ww().get(x).label)}</b>, ví dụ <code>5000</code> hoặc <code>5k</code>.`, k: [[btn('↩️ Quay lại', 'wF:' + x)]] }, '']; }
+  if (c === 'wr') { rt().pending = { k: 'name', a: x }; return [{ t: `✏️ Nhắn tên mới cho <b>${esc(ww().get(x).label)}</b>.`, k: [[btn('↩️ Quay lại', 'w:' + x)]] }, '']; }
+  if (c === 'wd') return [ask(`🗑 Xóa <b>${esc(ww().get(x).label)}</b> khỏi danh sách theo dõi?\n<code>${x}</code>`, 'wD:' + x, 'w:' + x), ''];
+  if (c === 'wD') { dropWallet(x); return done(() => listPage(...rt().nav), 'Đã xóa'); }
+  if (c === 'wA') return [ask(`📋 Lấy ${y === 'n' ? 'danh sách mạng' : 'bộ lọc'} của <b>${esc(ww().get(x).label)}</b> áp cho cả <b>${Object.keys(me().manual).length}</b> ví tự thêm? Cài đặt ${y === 'n' ? 'mạng' : 'bộ lọc'} riêng của từng ví sẽ bị thay.`, `wB:${x}:${y}`, (y === 'n' ? 'wn:' : 'wF:') + x), ''];
+  if (c === 'wB') { for (const a in me().manual) setCfg(a, y === 'n' ? { off: g.off && [...g.off] } : { min: g.min, ev: g.ev && { ...g.ev } }); return done(() => (y === 'n' ? netPage(x) : filterPage(x)), 'Đã áp dụng cho mọi ví tự thêm'); }
+  return null;
+}
+
+const KEY = { hl: 'hl', dex: 'dex', duan: 'proj', proj: 'proj', smart: 'smart', vitoi: 'manual', manual: 'manual' };
+const parseN = s => { const m = /^([\d.,]+)\s*(k|m)?$/i.exec(s || ''); if (!m) return NaN; const v = m[2] ? parseFloat(m[1].replace(',', '.')) : Number(m[1].replace(/[.,]/g, '')); return v * ({ k: 1e3, m: 1e6 }[lc(m[2])] || 1); };
+export async function command(text, msg) {
+  const [c0, ...a] = text.trim().split(/\s+/), c = lc(c0).split('@')[0];
+  const done = t => { rebuild(); save(); return t; };
+  if (rt().pending && !c.startsWith('/')) {
+    const { k, a: w } = rt().pending; rt().pending = null;
+    if (k === 'find') { rt().find = lc(text.trim()); return listPage('q', 0); }
+    if (!ww().has(w)) return 'Ví này không còn trong danh sách.';
+    if (k === 'name') { const n = text.replace(/\s+/g, ' ').trim().slice(0, 50); if (me().manual[w]) me().manual[w] = n; setCfg(w, { name: n }); done(); return walletPage(w); }
+    if (k === 'min') { const n = parseN(text.trim().replace('$', '')); if (!(n >= 0)) { rt().pending = { k, a: w }; return 'Chưa đọc được số. Nhắn ví dụ <code>5000</code> hoặc <code>5k</code>, hoặc /huy.'; } setCfg(w, { min: n }); done(); return filterPage(w); }
+  }
+  rt().pending = null;
+  if (c === '/start' && /^w_0x[0-9a-f]{40}$/i.test(a[0] || '')) { const k = lc(a[0].slice(2)); return ww().has(k) ? walletPage(k) : 'Ví này không có trong danh sách của bạn.'; }
+  if (c === '/start' || c === '/menu') return menu();
+  if (c === '/tinhtrang' || c === '/status') return menu('st');
+  if (c === '/them') return /0x/i.test(text) ? importText(text.replace(/^\S+\s*/, '')) : ADD_HELP();
+  if (c === '/xoa') { const k = lc(a[0]); if (!isAddr(k)) return 'Gõ như sau: <code>/xoa 0x...</code>'; dropWallet(k); return done('🗑 Đã bỏ ví ' + short(k)); }
+  if (c === '/vi') return listPage('my', 0);
+  if (c === '/tim') { rt().find = lc(a.join(' ')); return rt().find ? listPage('q', 0) : 'Gõ: <code>/tim tên hoặc địa chỉ</code>'; }
+  if (c === '/nutmua' && isOwner()) {
+    if (lc(a[0]) === 'xoa') { S.buyBots = []; return done('Đã bỏ các nút mua tự thêm.'); }
+    const url = a[a.length - 1] || '', name = cleanLabel(a.slice(0, -1).join(' ')).slice(0, 20), t = url.replace(/0x[0-9a-f]{40}/i, '{ca}');
+    if (!name || !safeRpcUrl(url) || !t.includes('{ca}')) return '<b>Thêm nút mua</b>\n\nTrong tin của bot khác, bấm giữ chữ Sigma hoặc Maestro, chọn sao chép liên kết, rồi nhắn:\n<code>/nutmua Maestro https://t.me/...</code>\n\nLink phải có địa chỉ token bên trong, bot tự thay bằng token của từng tin. Bỏ hết: <code>/nutmua xoa</code>';
+    S.buyBots = [...(S.buyBots || []).filter(b => b.name !== name), { name, url: t }].slice(-4); return done(`✅ Đã thêm nút mua <b>${esc(name)}</b> cho mọi người dùng. Mở: ${esc(new URL(url).host + new URL(url).pathname)}. Nhớ chắc chắn đây là bot chính chủ.`);
+  }
+  if (c === '/nguoidung' && isOwner()) return usersPage();
+  if (c === '/xoadulieu') return isOwner() ? 'Chủ bot không tự xoá được.' : ask('Xoá toàn bộ ví và cài đặt của bạn rồi rời bot? Muốn dùng lại phải có link mời mới.', 'qD', 'p:main');
+  if (c === '/huy') { rt().pending = null; return 'Đã huỷ.'; }
+  if (c === '/khoiphuc') { me().hidden = {}; me().muted = {}; return done('Đã lấy lại tất cả ví từng bỏ hoặc tắt tiếng.'); }
+  if (c === '/soluong') {
+    const n = Math.round(parseN(a[1])); if (!(n >= 1)) return menu('n');
+    if (lc(a[0]) === 'moicoin') { me().perCoin = Math.min(10, n); return done(`Mỗi coin theo dõi ${me().perCoin} ví.`); }
+    const g = KEY[lc(a[0])]; if (!(g in me().n)) return menu('n'); me().n[g] = Math.min(1000, n); return done(`${GRN[g]}: ${me().n[g]}${g === 'proj' ? ' coin' : ' ví'}.`);
+  }
+  if (c === '/min') { const g = KEY[lc(a[0])], n = parseN(a[1]); if (!(g in me().min) || !(n >= 0)) return menu('min'); me().min[g] = n; return done(`${MIN[g]}: chỉ báo từ ${usd(n)}.`); }
+  if (c === '/kenh') {
+    if (!a[0]) return 'Thêm bot vào kênh/nhóm làm quản trị viên, rồi nhắn <code>/kenh @tenkenh</code> (kênh riêng tư: dùng số ID dạng -100...). Muốn gửi lại về đây: <code>/kenh tat</code>';
+    if (lc(a[0]) === 'tat') { me().chat = null; return done('Tin sẽ gửi về chat này.'); }
+    if (!/^(@[A-Za-z]\w{3,}|-\d{5,})$/.test(a[0])) return 'Tên kênh phải dạng <code>@tenkenh</code> hoặc số ID <code>-100...</code>';
+    try { // phải là quản trị viên của nơi đó, để không ai bắn tin vào kênh của người khác
+      const m = await tg('getChatMember', { chat_id: a[0], user_id: me().id }); if (!/^(creator|administrator)$/.test(m.status)) return 'Bạn phải là quản trị viên của kênh/nhóm đó.';
+      await tg('sendMessage', { chat_id: a[0], text: '✅ Bot theo dõi ví sẽ gửi tin vào đây.' }); me().chat = a[0]; return done('✅ Đã chuyển, tin sẽ gửi vào ' + esc(a[0])); } catch (e) { return 'Không gửi được vào đó: ' + esc(e.message); }
+  }
+  if (c === '/rpc' && isOwner()) { if (!CHAINS[a[0]] || !safeRpcUrl(a[1])) return `Gõ: <code>/rpc mạng https://...</code>\nMạng: ${Object.keys(CHAINS).join(', ')}`; S.extraRpc[a[0]] = [a[1], ...(S.extraRpc[a[0]] || [])].slice(0, 3); if (scanners[a[0]]) scanners[a[0]].rpc = new Rpc(a[0]); return done('Đã thêm RPC cho ' + CHAINS[a[0]].name); }
+  if (ADDR_RE.test(text)) return importText(text);
+  return 'Mình chưa hiểu. Nhắn /menu để mở bảng điều khiển.';
+}
+const LAD = [0, 10, 50, 100, 500, 1000, 2500, 5000, 10000, 25000, 50000, 100000, 250000, 500000, 1e6, 2.5e6, 5e6, 1e7];
+export function press(d) { // trả về [trang cần vẽ lại, thông báo nhỏ]
+  const [c, x, y] = d.split(':'); let r = [null, ''];
+  if (c === 'p') { rt().pending = null; return [x, '']; }
+  const wr = pressWallet(c, x, y) || pressUsers(c, x); if (wr) return wr;
+  if (c === 'pause') { me().paused = !me().paused; r = ['main', me().paused ? 'Đã tạm dừng' : 'Đã chạy lại']; }
+  if (c === 'g' && x in me().groups) { me().groups[x] = !me().groups[x]; r = ['n', '']; }
+  if (c === 'n' && x in me().n) { me().n[x] = +y; r = ['n', 'Đã lưu']; }
+  if (c === 'mm') { me().hideMM = !me().hideMM; r = ['n', 'Đã lưu']; }
+  if (c === 'hw') { if (['day', 'week', 'month', 'allTime'].includes(x)) me().hlWin = x; r = ['n', 'Đã lưu']; }
+  if (c === 'mn' && x in me().min) { me().min[x] = y === '+' ? LAD.find(v => v > me().min[x]) || me().min[x] : [...LAD].reverse().find(v => v < me().min[x]) || me().min[x]; r = ['min', '']; }
+  if (c === 'e' && x in me().events) { me().events[x] = !me().events[x]; r = ['ev', '']; }
+  if (c === 'c' && x in CHAINS) { const i = me().chainsOff.indexOf(x), idle = !chainUsed(x); if (i < 0) me().chainsOff.push(x); else { me().chainsOff.splice(i, 1); if (idle && scanners[x]) { scanners[x].last = 0; scanners[x].balBlock = 0; } } r = ['ch', '']; }
+  if ((c === 'mu' || c === 'hd') && !ww().has(x)) return [null, 'Ví này không có trong danh sách của bạn'];
+  if (c === 'mu') { me().muted[x] = now() + 864e5; r = [null, 'Đã tắt tiếng ví này 24 giờ']; }
+  if (c === 'hd') { dropWallet(x); r = [null, 'Đã bỏ ví này. Lấy lại: /khoiphuc']; }
+  rebuild(); save(); return r;
+}
+// ------------------------------------------------- người dùng (chủ bot quản) ---
+const INVITE_MS = 864e5, sha = x => crypto.createHash('sha256').update(x).digest('hex');
+export function invite() { // link dùng một lần, hết hạn sau 24 giờ; chỉ lưu dấu vân tay của mã
+  for (const k in S.invites) if (S.invites[k] < now()) delete S.invites[k];
+  const code = crypto.randomBytes(18).toString('base64url'); S.invites[sha(code)] = now() + INVITE_MS; save(); return code;
+}
+const guests = () => users().filter(u => !isOwner(u));
+export function redeem(id, name, code) {
+  const k = sha(code || ''); if (!Object.hasOwn(S.invites, k) || S.invites[k] < now()) return 'bad';
+  if (guests().length >= S.maxGuests) return 'full';
+  delete S.invites[k]; newUser(id, name); return 'ok';
+}
+const ago = t => { const h = Math.floor((now() - (t || 0)) / 36e5); return h < 1 ? 'vừa xong' : h < 48 ? h + ' giờ trước' : Math.floor(h / 24) + ' ngày trước'; };
+export function usersPage() {
+  return { t: `<b>👥 NGƯỜI DÙNG</b>\n\nĐã mời: <b>${guests().length}/${S.maxGuests}</b> người\nMỗi khách tự thêm tối đa: <b>${S.guestMax}</b> ví\nTổng số ví đang quét: <b>${W.size}</b>\n\nMỗi người có danh sách ví và cài đặt riêng, không thấy của nhau.`,
+    k: [[btn('➕ Tạo link mời', 'ui')], ...guests().slice(0, 30).map(u => [btn(`${u.paused ? '⏸ ' : ''}${u.name} · ${Object.keys(u.manual).length} ví`, 'uv:' + u.id)]),
+      [btn('➖', 'um:-'), btn(`Tối đa ${S.maxGuests} khách`, 'us'), btn('➕', 'um:+')], [btn('➖', 'ug:-'), btn(`${S.guestMax} ví/khách`, 'us'), btn('➕', 'ug:+')], [btn('↩️ Quay lại', 'p:main')]] };
+}
+function pressUsers(c, x) {
+  if (c === 'qD' && !isOwner()) { const id = me().id; removeUser(id); return [{ t: 'Đã xoá toàn bộ dữ liệu của bạn.', k: [] }, '']; }
+  if (!/^u/.test(c)) return null; if (!isOwner()) return [null, '']; const u = S.users[x];
+  if (c === 'us') return [usersPage(), ''];
+  if (c === 'ui') { if (guests().length >= S.maxGuests) return [usersPage(), 'Đã đủ người, tăng giới hạn trước']; const code = invite(); return [{ t: `🎟 <b>LINK MỜI</b>\n\nGửi riêng cho <b>một</b> người. Dùng được một lần, hết hạn sau 24 giờ:\n\nhttps://t.me/${botName}?start=${code}`, k: [[btn('➕ Link khác', 'ui'), btn('↩️ Quay lại', 'us')]] }, '']; }
+  if (c === 'um') { S.maxGuests = Math.max(1, Math.min(30, S.maxGuests + (x === '+' ? 1 : -1))); save(); return [usersPage(), '']; }
+  if (c === 'ug') { const L = [50, 100, 200, 300, 500, 1000, 2000]; S.guestMax = x === '+' ? L.find(v => v > S.guestMax) || S.guestMax : [...L].reverse().find(v => v < S.guestMax) || S.guestMax; save(); return [usersPage(), '']; }
+  if (!u || isOwner(u)) return [usersPage(), 'Người này không còn'];
+  if (c === 'uv') return [{ t: `👤 <b>${esc(u.name)}</b>\nID: <code>${u.id}</code>\nVào: ${ago(u.joined)}\nVí tự thêm: ${Object.keys(u.manual).length}\nĐã nhận: ${u.sent} tin${u.paused ? '\n⏸ Đang tạm dừng' : ''}`, k: [[btn('🚫 Cho rời bot', 'ud:' + u.id)], [btn('↩️ Quay lại', 'us')]] }, ''];
+  if (c === 'ud') return [ask(`🚫 Cho <b>${esc(u.name)}</b> rời bot? Ví và cài đặt của người này sẽ bị xoá.`, 'uD:' + u.id, 'uv:' + u.id), ''];
+  if (c === 'uD') { removeUser(u.id); return [usersPage(), 'Đã cho rời bot']; }
+  return null;
+}
+
+// Nhận quyền chủ bot: phải đúng mã đã đặt lúc cài, sai nhiều thì khoá
+const tries = new LRU(5000); let badAll = [];
+export function claim(id, text) {
+  const code = text.trim().split(/\s+/)[1] || '', t = now(); badAll = badAll.filter(x => t - x < 36e5);
+  if (OWNER_CODE.length < 8) return 'nocode'; const h = (tries.get(id) || []).filter(x => t - x < 36e5);
+  if (h.length >= 5 || badAll.length >= 50) return 'lock'; if (!code) return 'ask';
+  const f = x => crypto.createHash('sha256').update(x).digest();
+  if (crypto.timingSafeEqual(f(code), f(OWNER_CODE))) return 'ok';
+  h.push(t); tries.set(id, h); badAll.push(t); return 'bad';
+}
+// Lỡ dán private key hoặc cụm từ khôi phục vào chat -> xoá ngay, không lưu
+export const looksSecret = t => { const x = t.trim(); if (/^(0x)?[0-9a-f]{64}$/i.test(x)) return true; const w = x.split(/\s+/); return [12, 15, 18, 21, 24].includes(w.length) && w.every(k => /^[a-z]{3,8}$/.test(k)); };
+const prep = m => ({ text: m.t, parse_mode: 'HTML', link_preview_options: { is_disabled: true }, reply_markup: { inline_keyboard: m.k } });
+const say = (id, r) => tg('sendMessage', { chat_id: id, ...(typeof r === 'string' ? { text: r, parse_mode: 'HTML', link_preview_options: { is_disabled: true } } : prep(r)) });
+const HELLO = 'Mỗi người có danh sách ví và cài đặt riêng. Nhắn /menu để mở bảng điều khiển, hoặc dán địa chỉ ví vào đây để thêm.\n\nBot chỉ cần địa chỉ ví công khai. <b>Đừng bao giờ</b> gửi private key hay cụm từ khôi phục cho bất kỳ ai.';
+async function stranger(m) { // người chưa có quyền: chỉ xử lý mã chủ bot hoặc link mời, còn lại im lặng
+  if (!m?.text || m.chat.type !== 'private' || !m.text.startsWith('/start')) return;
+  const id = m.from.id, code = m.text.trim().split(/\s+/)[1] || '', name = m.from.first_name || m.from.username;
+  if (!S.admin) {
+    const c = claim(id, m.text);
+    if (c !== 'ok') { if (c !== 'lock') await say(id, c === 'nocode' ? 'Bot chưa đặt OWNER_CODE (ít nhất 8 ký tự) nên chưa ai nhận quyền chủ được.' : c === 'ask' ? 'Nhắn: /start rồi cách một dấu cách và mã chủ bot bạn đã đặt lúc cài.' : 'Sai mã.'); return; }
+    S.admin = id; newUser(id, name); flush(); tg('deleteMessage', { chat_id: id, message_id: m.message_id }).catch(() => {});
+    await say(id, '🔐 Đúng mã. Bạn là <b>chủ của bot này</b>. Muốn cho người khác dùng: /menu → 👥 Người dùng → Tạo link mời.\n\nTop Hyperliquid có sau khoảng 1 phút. Danh sách ví dự án được dò dần, 1000 coin mất khoảng nửa tiếng đến một tiếng. Smart money DEX cần vài giờ tới vài ngày để đủ dữ liệu chấm điểm.');
+  } else {
+    if (!code) return; const h = (tries.get(id) || []).filter(x => now() - x < 36e5); if (h.length >= 5) return;
+    const c = redeem(id, name, code);
+    if (c !== 'ok') { h.push(now()); tries.set(id, h); await say(id, c === 'full' ? 'Bot đã đủ người, nhờ chủ bot tăng giới hạn.' : 'Link mời sai, đã dùng hoặc đã hết hạn. Xin chủ bot link mới.'); return; }
+    await say(id, `👋 Chào ${esc(S.users[id].name)}, bạn đã vào bot theo dõi ví.\n\n${HELLO}\n\nNgười dùng khác không thấy ví của bạn. Chủ bot thấy tên và số lượng ví, và vì giữ máy chủ nên về kỹ thuật có thể xem được dữ liệu bot lưu. Muốn xoá hết dữ liệu và rời bot: /xoadulieu`);
+    say(S.admin, `👥 <b>${esc(S.users[id].name)}</b> vừa vào bot bằng link mời.`).catch(() => {});
+  }
+  await as(S.users[id], () => say(id, menu()));
+}
+async function onUpdate(u) { // chạy trong ngữ cảnh của đúng người gửi
+  const id = me().id, m = u.message, q = u.callback_query;
+  if (q) {
+    const [pg0, note, fresh] = press(String(q.data || '')), pg = S.users[id] && typeof pg0 === 'string' ? menu(pg0) : pg0; await tg('answerCallbackQuery', { callback_query_id: q.id, text: note || undefined });
+    if (pg && (fresh || q.message?.chat.type !== 'private')) await say(id, pg); // bấm trong nhóm -> bảng cài đặt gửi riêng, không lộ ra nhóm
+    else if (pg && q.message) try { await tg('editMessageText', { chat_id: q.message.chat.id, message_id: q.message.message_id, ...prep(pg) }); } catch (e) { if (!/not modified/.test(e.message)) throw e; }
+    return;
+  }
+  if (!m || m.chat.type !== 'private') return;
+  if (m.document) {
+    const d = m.document, cap = isOwner() ? 5e6 : 1e6;
+    if (!/\.(txt|csv|tsv|json)$/i.test(d.file_name || '') || !(d.file_size <= cap)) return say(id, `Mình chỉ đọc file .txt hoặc .csv (dưới ${cap / 1e6} MB). File Excel thì chọn Lưu thành .csv trước.`);
+    const f = await tg('getFile', { file_id: d.file_id }), x = await fetch(`https://api.telegram.org/file/bot${TOKEN}/${f.file_path}`, { signal: AbortSignal.timeout(60000) }); if (!x.ok) throw new Error('tải file HTTP ' + x.status);
+    return say(id, importText(await x.text()));
+  }
+  if (!m.text) return;
+  if (looksSecret(m.text)) {
+    await tg('deleteMessage', { chat_id: id, message_id: m.message_id }).catch(() => {});
+    return say(id, '⚠️ Tin vừa rồi giống private key hoặc cụm từ khôi phục nên mình đã xoá và không lưu. Nếu đúng là khoá ví thì hãy coi như đã lộ và chuyển tiền sang ví mới ngay. Bot này không bao giờ cần khoá ví, chỉ cần địa chỉ 0x gồm 40 ký tự.');
+  }
+  if (/^\/xuat/i.test(m.text)) {
+    const f = new FormData(); f.set('chat_id', String(id)); f.set('caption', 'Danh sách ví của bạn. Gửi lại file này cho bot để thêm lại.');
+    f.set('document', new Blob(['\ufeff' + exportCsv()], { type: 'text/csv' }), 'danh-sach-vi.csv'); await fetch(tgUrl('sendDocument'), { method: 'POST', body: f, signal: AbortSignal.timeout(60000) }); return;
+  }
+  await say(id, await command(m.text, m));
+}
+export function dispatch(u) {
+  const mc = u.my_chat_member, src = u.message || u.callback_query || mc, id = src?.from?.id, user = S.users[id];
+  if (mc) { // người lạ kéo bot vào nhóm/kênh -> tự thoát
+    if (mc.chat.type !== 'private' && !user && /member|administrator/.test(mc.new_chat_member?.status) && !users().some(x => String(x.chat) === String(mc.chat.id))) tg('leaveChat', { chat_id: mc.chat.id }).catch(e => log('leaveChat:', e.message));
+    return;
+  }
+  if (!user) { if (u.callback_query) tg('answerCallbackQuery', { callback_query_id: u.callback_query.id }).catch(() => {}); else stranger(u.message).catch(e => log('Người lạ:', e.message)); return; }
+  const r = rt(user), t = now(); r.hits = r.hits.filter(x => t - x < 60000); if (r.hits.length >= 60) return; r.hits.push(t); // chống bấm phá: 60 lượt/phút
+  if (u.message?.text?.startsWith('/start') && user.paused) { user.paused = false; save(); as(user, rebuild); }
+  r.chain = r.chain.then(() => S.users[id] === user && as(user, () => onUpdate(u))).catch(e => log('Xử lý tin nhắn:', e.message)); // mỗi người một hàng, không phải chờ nhau
+}
+async function botLoop() {
+  let off = 0; if (!S.admin && OWNER_CODE.length < 8) log('CHƯA ĐẶT OWNER_CODE: chưa ai nhận quyền chủ bot được');
+  const CMD = [['menu', 'Bảng điều khiển'], ['vi', 'Danh sách ví, chỉnh từng ví'], ['them', 'Thêm một hoặc nhiều ví'], ['tim', 'Tìm ví: /tim tên'], ['xuat', 'Tải danh sách ví về'], ['soluong', 'Chỉnh số lượng ví'], ['min', 'Chỉnh mức tiền báo'], ['kenh', 'Gửi tin vào kênh/nhóm'], ['tinhtrang', 'Kiểm tra bot']];
+  for (;;) {
+    if (!botName) try { await tg('deleteWebhook'); botName = (await tg('getMe')).username; await tg('setMyCommands', { commands: CMD.map(([command, description]) => ({ command, description })) }); } catch (e) { log('Telegram:', e.message); }
+    let ups; try { ups = await tg('getUpdates', { offset: off, timeout: 25, allowed_updates: ['message', 'callback_query', 'my_chat_member'] }, 40000); } catch (e) { log('Telegram:', e.message); await sleep(e.code === 409 ? 15000 : 5000); continue; }
+    for (const u of ups) { off = u.update_id + 1; try { dispatch(u); } catch (e) { log('Xử lý tin nhắn:', e.message); } }
+  }
+}
+async function every(name, key, ms, fn) {
+  for (;;) { if (now() - (S.ts[key] || 0) > ms) try { await fn(); } catch (e) { log(name, e.message); await sleep(60000); } await sleep(5000); }
+}
+
+export async function main() {
+  if (!TOKEN) { console.error('Thiếu TELEGRAM_TOKEN. Lấy token từ @BotFather rồi đặt vào biến môi trường TELEGRAM_TOKEN.'); process.exit(1); }
+  if (SHARED) { delete process.env.TELEGRAM_TOKEN; delete process.env.OWNER_CODE; }
+  loadState(); known = new Set(S.coins.map(c => c.key)); rebuildAll(); sending = true;
+  process.on('unhandledRejection', e => log('Lỗi ngầm:', e?.message || e)); process.on('uncaughtException', e => log('Lỗi:', e?.stack || e));
+  for (const s of ['SIGTERM', 'SIGINT']) process.on(s, () => { flush(); process.exit(0); });
+  setInterval(flush, 10000); setInterval(netTick, 60000); setInterval(() => hlFlush().catch(e => log(e.message)), 3000);
+  log('Bot khởi động:', users().length, 'người dùng,', W.size, 'ví');
+  for (const ck in CHAINS) (scanners[ck] ||= new Scanner(ck)).loop();
+  botLoop(); hlLoop(); ledgerLoop(); projectLoop();
+  every('Top HL:', 'hl', 6 * 36e5, refreshHl); every('Smart DEX:', 'dex', 36e5, refreshDex);
+}
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))) main();

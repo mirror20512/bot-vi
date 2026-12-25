@@ -1,0 +1,177 @@
+// Giả lập toàn bộ mạng: Telegram, Hyperliquid, RPC EVM, giá, Blockscout, CMC, GeckoTerminal
+import assert from 'node:assert';
+const pad=a=>'0x'+a.slice(2).toLowerCase().padStart(64,'0'), w=n=>BigInt(n).toString(16).padStart(64,'0');
+const A='0x'+'a1'.repeat(20), B='0x'+'b2'.repeat(20), POOL='0x'+'c3'.repeat(20), USDC='0x'+'d4'.repeat(20), PEPE='0x'+'e5'.repeat(20), FAKE='0x'+'f6'.repeat(20), WETH='0x'+'17'.repeat(20), AUSD='0x'+'18'.repeat(20), Z='0x'+'0'.repeat(40);
+const CEX='0x28c6c06298d514db089934071355e5743bf21d60', T='0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+const h=i=>'0x'+String(i).padStart(64,'0'), hx=n=>'0x'+BigInt(n).toString(16);
+const tr=(tok,f,t,amt,dec)=>({address:tok,topics:[T,pad(f),pad(t)],data:'0x'+w(BigInt(Math.round(amt*1e6))*10n**BigInt(dec-6))});
+let head=1000; const txs={}; const bal={}; // bal[addr]=[[block,wei],...]
+const setBal=(a,b,eth)=>(bal[a]??=[[0,10n**21n]]).push([b,BigInt(Math.round(eth*1e6))*10n**12n]);
+const getBal=(a,b)=>{let v=10n**21n;for(const[x,y]of bal[a]||[])if(x<=b)v=y;return v;};
+function tx(i,block,from,to,value,logs,input='0x'){txs[h(i)]={hash:h(i),from,to,value:hx(BigInt(Math.round(value*1e6))*10n**12n),input,blockNumber:hx(block),logs:logs.map((l,k)=>({...l,blockNumber:hx(block),transactionHash:h(i),logIndex:hx(k)}))};}
+let statDown=false,noCompact=false; const sent=[]; let rpcCalls={}, failFirst=true;
+const J=(o,s=200)=>new Response(JSON.stringify(o),{status:s});
+const PX={[USDC]:['USDC',1,6],[PEPE]:['PEPE',0.00001,18],[WETH]:['WETH',4000,18],[AUSD]:['aUSDC',1,6]};
+globalThis.fetch=async(u,o={})=>{
+  u=String(u); const body=o.body?JSON.parse(o.body):null;
+  if(u.includes('api.telegram.org')){const m=u.split('/').pop(); if(m==='sendMessage')sent.push(body); return J({ok:true,result:m==='getUpdates'?[]:{message_id:1}});}
+  if(u.includes('llama.fi')){const c={};for(const k of u.split('current/')[1].split(',')){if(k.startsWith('coingecko'))c[k]={price:4000};else{const a=k.split(':')[1];if(a===AUSD)c[k]={price:1,symbol:'aUSDC',decimals:6,confidence:.99};}}return J({coins:c});}
+  if(u.includes('dexscreener')){return J(u.split('/').pop().split(',').filter(a=>PX[a]&&a!==AUSD).map(a=>({baseToken:{address:a,symbol:PX[a][0]},quoteToken:{address:Z},priceUsd:String(PX[a][1]),priceNative:'1',liquidity:{usd:5e6},marketCap:4e9,fdv:9.74e6,volume:{h24:14420}})).concat(u.includes(FAKE)?[{baseToken:{address:FAKE,symbol:'SCAM'},quoteToken:{address:Z},priceUsd:'1',priceNative:'1',liquidity:{usd:900}}]:[]));}
+  if(u.includes('api.coingecko.com')&&u.includes('ids='))return statDown?new Response('x',{status:429}):J([{id:'ethereum',fully_diluted_valuation:48e10,total_volume:2e10},{id:'usd-coin',market_cap:7e10,total_volume:9e9}]);
+  if(u.includes('blockscout')){
+    if(u.includes('/holders'))return J({items:[
+      {address:{hash:CEX,is_contract:false},value:'300',token:{total_supply:'1000'}},
+      {address:{hash:'0x'+'91'.repeat(20),is_contract:true,name:'UniswapV2Pair'},value:'200'},
+      {address:{hash:'0x'+'92'.repeat(20),is_contract:true,name:'GnosisSafeProxy'},value:'150'},
+      {address:{hash:'0x'+'93'.repeat(20),is_contract:false},value:'90'},
+      {address:{hash:'0x'+'94'.repeat(20),is_contract:false,metadata:{tags:[{name:'Upbit 41'}]}},value:'80'}]});
+    return J({creator_address_hash:'0x'+'95'.repeat(20)});}
+  if(u.includes('coinmarketcap')){const s=+new URL(u).searchParams.get('start');return J({data:Array.from({length:100},(_,i)=>({cmc_rank:s+i,symbol:'C'+(s+i),name:'Coin',platform:i%2?{name:'Ethereum',slug:'ethereum',token_address:'0x'+(s+i).toString(16).padStart(40,'7')}:null}))});}
+  if(u.includes('stats-data')){const rows=[A,B].map((a,i)=>({ethAddress:a,accountValue:'1000000',displayName:i?null:'Sói "{x}\\ ế',windowPerformances:[['day',{pnl:'1',vlm:'1'}],['week',{pnl:'1',vlm:'1'}],['month',{pnl:String(9e5-i),vlm:i?'9e9':'5e6'}],['allTime',{pnl:'5e6',vlm:'1'}]]}));
+    const t=new TextEncoder().encode(JSON.stringify({leaderboardRows:rows})); return new Response(new ReadableStream({start(c){for(let i=0;i<t.length;i+=7)c.enqueue(t.slice(i,i+7));c.close();}}));}
+  if(u.includes('api.hyperliquid.xyz/info')){
+    if(body.type==='userFillsByTime')return J([{coin:'BTC',side:'B',sz:'5',px:'100000',dir:'Close Short',closedPnl:'25000',hash:h(77)}]); if(body.type==='metaAndAssetCtxs')return J([{universe:[{name:'BTC'},{name:'ETH'},{name:'kPEPE'}]},[{markPx:'100000',dayNtlVlm:'5e9'},{markPx:'4000',dayNtlVlm:'1e9'},{markPx:'0.01',dayNtlVlm:'3e7'}]]);
+    if(body.type==='clearinghouseState')return J({assetPositions:[{position:{coin:'BTC',szi:'-2',positionValue:'200000',leverage:{value:10},entryPx:'105000',unrealizedPnl:'10000',liquidationPx:'120000'}}]});
+    return J({});}
+  if(body?.method){ // EVM RPC
+    rpcCalls[body.method]=(rpcCalls[body.method]||0)+1; const p=body.params, R=r=>J({jsonrpc:'2.0',id:1,result:r});
+    if(u.includes('arc.io')&&body.method==='eth_chainId')return R('0x13b2'); if(u.includes('publicnode')&&failFirst&&body.method==='eth_getLogs')return J({error:{code:-32602,message:'Please specify an address in your request'}});
+    switch(body.method){
+      case 'eth_chainId':return R('0x1'); case 'eth_blockNumber':return R(hx(head));
+      case 'eth_getLogs':{const[f]=p; if((f.topics[1]||f.topics[2]||[]).length>300)return J({error:{code:-32602,message:'too many topics'}}); const a=Number(f.fromBlock),b=Number(f.toBlock);if(b-a>19)return J({error:{code:-32602,message:'eth_getLogs is limited to 0 - 20 blocks range'}});
+        return R(Object.values(txs).flatMap(t=>t.logs).filter(l=>{const n=Number(l.blockNumber);return n>=a&&n<=b&&f.topics.every((t,i)=>t===null||t===undefined||(Array.isArray(t)?t.includes(l.topics[i]):t===l.topics[i]));}));}
+      case 'eth_call':{const d=p[0].data;if(!p[0].to){if(noCompact)return J({error:{code:-32000,message:'missing to'}});const hx=d.slice(2+104);let r='0x';for(let i=0;i<hx.length;i+=40)r+=getBal('0x'+hx.slice(i,i+40),Number(p[1])).toString(16).padStart(32,'0');return R(r);}if(d.startsWith('0x252dba42')){const n=Number(BigInt('0x'+d.slice(10+64,10+128)));const as=[];for(let i=0;i<n;i++){const off=Number(BigInt('0x'+d.slice(10+128+i*64,10+192+i*64)));const s=10+128+off*2;assert.equal('0x'+d.slice(s+24,s+64),'0xca11bde05977b3631167028862be2a173976ca11'.slice(0,42));assert.equal(d.slice(s+192,s+200),'4d2301cc');as.push('0x'+d.slice(s+200+24,s+264));}
+          let r='0x'+w(1)+w(64)+w(n);for(let i=0;i<n;i++)r+=w(n*32+i*64);for(const a of as)r+=w(32)+w(getBal(a,Number(p[1])));return R(r);}
+        if(d==='0x313ce567')return R('0x'+w(PX[p[0].to.toLowerCase()]?.[2]??18)); if(d==='0x8da5cb5b')return R(pad('0x'+'96'.repeat(20))); return R('0x');}
+      case 'eth_getTransactionByHash':return R(txs[p[0]]||null);
+      case 'eth_getTransactionReceipt':{const t=txs[p[0]];return R(t&&{status:'0x1',blockNumber:t.blockNumber,gasUsed:'0x0',effectiveGasPrice:'0x1',logs:t.logs});}
+      case 'eth_getBlockByNumber':return R({transactions:Object.values(txs).filter(t=>t.blockNumber===p[0])});
+    }}
+  throw new Error('mock thiếu '+u);
+};
+process.env.TELEGRAM_TOKEN='x'; process.env.OWNER_CODE='MaBiMat99'; process.env.DATA_DIR='/tmp/wb-test';
+const M=await import('../bot.mjs'); const G=M.S; G.admin=1; const S=M.newUser(1,'Chủ'); M.als.enterWith(S);
+const msgs=[]; const strip=s=>s.replace(/<[^>]+>/g,'');
+// gom tin bằng cách bật vòng gửi thật
+// --- 1. lệnh menu
+assert.match((await M.command('/them '+A+' Ví cá mập <b>',{})).t,/Đã thêm/); assert.match(await M.command('/them abc',{}),/Không thấy|THÊM VÍ/);
+await M.command('/them '+B+' Quỹ B',{}); await M.command('/min vitoi 5k',{}); assert.equal(S.min.manual,5000);
+await M.command('/min hl 1.000.000',{}); assert.equal(S.min.hl,1000000); S.min.hl=100000;
+await M.command('/soluong duan 750',{}); assert.equal(S.n.proj,750);
+for(const p of ['main','n','min','ev','ch','my','st']){const m=M.menu(p);assert(m.t.length<4096);for(const r of m.k)for(const b of r)assert(Buffer.byteLength(b.callback_data)<=64&&b.text);}
+for(const d of ['pause','pause','g:hl','g:hl','n:proj:200','mn:hl:+','mn:hl:-','e:buy','e:buy','c:bsc','c:bsc','hw:week'])M.press(d); assert.equal(S.hlWin,'week'); M.press('hw:month');
+assert.equal(S.paused,false);
+// --- 2. quét EVM
+const out=[]; const realPush=Array.prototype.push; // đọc hàng đợi qua senderLoop: chạy main bớt vòng
+const sc=new M.Scanner('eth'); M.scanners.eth=sc;
+await assert.rejects(async()=>{await sc.cycle();head=1010;await sc.cycle();}); // publicnode từ chối -> đổi RPC
+failFirst=true; const run=async()=>{for(let i=0;i<4;i++)try{await sc.cycle();return;}catch(e){sc.err=e.stack}throw new Error('không quét được: '+sc.err+JSON.stringify(sc.rpc.eps));};
+await run();
+const q=()=>M.drain().map(x=>strip(x.text)); const step=async(n=3)=>{head+=n;await run();return q();};
+let r;
+tx(1,head+1,A,POOL,0,[tr(USDC,A,POOL,50000,6),tr(PEPE,POOL,A,5e9,18)]); r=await step(); assert.equal(r.length,1); assert.match(r[0],/Đã mua: 5\.00B PEPE \(~\$50\.0K\) bằng 50,000\.00 USDC/); assert.match(r[0],/\n\nGiá: \$0\.00001\nFDV: \$9\.74 M\nKL 24h: \$14,420\.00\nTx hash · Chart · Buy with Uniswap \/ Jumper$/); console.log(r[0]+'\n');
+tx(2,head+1,A,POOL,0,[tr(PEPE,A,POOL,5e9,18)]); setBal(A,head+1,1012.5); r=await step(); assert.equal(r.length,1); assert.match(r[0],/Đã bán: 5\.00B PEPE/); assert.match(r[0],/lấy 12\.50 ETH/); console.log(r[0]+'\n');
+tx(3,head+1,A,CEX,30,[]); setBal(A,head+1,982.5); r=await step(45); assert.equal(r.length,1); assert.match(r[0],/Đã gửi: 30\.00 ETH/); assert.match(r[0],/Sàn Binance/); assert.match(r[0],/FDV: \$480\.00 B\nKL 24h: \$20\.00 B/); console.log(r[0]+'\n');
+tx(4,head+1,POOL,FAKE,0,[tr(FAKE,A,POOL,1e6,18),tr(FAKE,POOL,B,1e6,18)]); r=await step(); assert.equal(r.length,0,'token rác phải bị lọc');
+tx(5,head+1,A,AUSD,0,[tr(USDC,A,AUSD,80000,6),tr(AUSD,Z,A,80000,6)],'0x617ba037'); r=await step(); assert.equal(r.length,1); assert.match(r[0],/Đã gửi vào giao thức/); console.log(r[0]+'\n');
+tx(6,head+1,A,B,0,[tr(USDC,A,B,70000,6)]); r=await step(); assert.equal(r.length,2); assert.match(r.join(),/Đã gửi: 70,000\.00 USDC/); assert.match(r.join(),/Đã nhận: 70,000\.00 USDC/); assert.match(r.find(x=>/Đã gửi/.test(x)),/Đến: Quỹ B/); console.log(r[0]+'\n');
+tx(7,head+1,A,WETH,10,[{address:WETH,topics:['0xe1fffcc4923d04b559f4d29a8bfc6cda04eb5b0d3c460751c2402c5c5cc9109c',pad(A)],data:'0x'+w(10n**19n)}],'0xd0e30db0'); setBal(A,head+1,972.5); r=await step(); assert.equal(r.length,0,'wrap ETH không báo');
+setBal(B,head+2,1100); r=await step(4); assert.equal(r.length,1); assert.match(r[0],/Đã nhận: .* qua hợp đồng/);
+tx(8,head+1,A,POOL,0,[tr(USDC,A,POOL,100,6),tr(PEPE,POOL,A,1e7,18)]); r=await step(); assert.equal(r.length,0,'dưới mức tối thiểu');
+r=await step(); assert.equal(r.length,0,'không báo trùng');
+assert.match(r=(tx(80,head+1,A,POOL,0,[tr(USDC,A,POOL,60000,6)]),await step())[0],/Giá: \$1\nFDV: \$70\.00 B/);
+// --- 3. Hyperliquid
+G.sup={BTC:21e6,PEPE:420e12};
+M.HL.names['@1']='HYPE/USDC'; const t=Date.now();
+for(let i=0;i<5;i++)M.onTrade({coin:'BTC',px:'100000',sz:'1',time:t,tid:i,users:[A,POOL]}); M.onTrade({coin:'BTC',px:'100000',sz:'1',time:t,tid:4,users:[A,POOL]});
+for(const o of M.HL.agg.values()){assert.equal(o.ntl,500000);o.last-=20000;} await M.hlFlush(); await M.sleep(7000); r=q(); assert.equal(r.length,1); assert.match(r[0],/ĐÓNG SHORT BTC\n/); assert.match(r[0],/Chốt lãi \$25\.0K/); assert.match(r[0],/Giá: \$100,000\nFDV: \$2\.10 T\nKL 24h: \$5\.00 B\nTx hash · Chart · Buy with Hyperliquid/); console.log(r[0]+'\n');
+assert.match(M.ledgerText(A,{type:'cStakingTransfer',token:'HYPE',amount:'1000',isDeposit:true},40)[1],/STAKE HYPE/); assert.equal(M.ledgerText(A,{type:'send',user:A,destination:A,token:'USDC',amount:'5',usdcValue:'5'},40),null);
+assert.match(M.ledgerText(A,{type:'send',user:B,destination:A,token:'USDC',amount:'5',usdcValue:'5'},40)[1],/NHẬN/);
+// --- 4. danh sách
+await M.refreshHl(); assert.equal(G.lists.hl.month.length,2); assert.equal(M.hlTop(G.lists.hl.month,'month',9,true).length,1,'bot tạo lập phải bị loại'); assert.equal(M.hlTop(G.lists.hl.month,'month',9,false).length,2); assert.equal(G.lists.hl.month[0].a,A);
+const cw=await M.coinWallets({ck:'eth',a:PEPE,sym:'PEPE',key:'eth:'+PEPE}); console.log(cw.w); assert.deepEqual(cw.w.map(x=>x.role.split(' ')[0]),['Owner','Deployer','Quỹ/Multisig','Ví']);
+const tk=(a,k,v,n)=>({attributes:{tx_from_address:a,kind:k,volume_in_usd:String(v),to_token_amount:k==='buy'?String(n):'0',from_token_amount:k==='sell'?String(n):'0'}});
+const pp=M.poolPnl([tk(A,'buy',1000,100),tk(A,'sell',900,50),tk(B,'sell',99999,5)],20); assert.deepEqual(pp,[{a:A,buy:1000,pnl:900}]);
+G.dexPnl={[B]:{x:[900,1000,Date.now()],y:[500,1000,Date.now()]},[A]:{x:[9000,1000,Date.now()]}}; M.rankDex(); assert.deepEqual(G.lists.dex.map(x=>x.a),[B]);
+if(process.argv.includes('--cmc')){await M.refreshCoins();assert.equal(G.coins.length,500);assert.equal(G.coins[0].ck,'eth');console.log('CMC ok');}
+for(const [n,k] of [['BNB Smart Chain (BEP20)','bsc'],['BNB','bsc'],['Ethereum','eth'],['Base','base'],['Arbitrum','arb'],['Solana',null],['Ethereum Classic',null],['Polygon','poly'],['Robinhood Chain','rbh']])assert.equal(M.platformKey({name:n}),k,n);
+
+// --- 5. chỉnh riêng từng ví
+const P=async(d)=>{const r=M.press(d);const pg=typeof r[0]==='string'?M.menu(r[0]):r[0];if(pg)for(const row of pg.k){assert(row.length<=8);for(const b of row){assert(b.text);assert(Buffer.byteLength(b.callback_data)<=64,b.callback_data);}}return [pg,r[1],r[2]];};
+let g=await P('w:'+A); assert.match(g[0].t,/HYPERLIQUID.*PLS.*ZKS.*ARC/); assert.deepEqual(g[0].k.flat().map(b=>b.text),['⭐ Ưa thích: Tắt','🔊 Thông báo: Bật','📡 Mạng','⚙️ Bộ lọc','✏️ Đổi tên','🗑 Xóa','↩️ Quay lại']);
+const buy=async()=>{const i=100+Math.floor(Math.random()*1e6);tx(i,head+1,A,POOL,0,[tr(USDC,A,POOL,50000,6),tr(PEPE,POOL,A,5e9,18)]);const x=await step();return x.concat(await step(6));};
+r=await buy(); if(r.length!==1)console.log(r); assert.equal(r.length,1);
+await P('wt:'+A); assert.equal((await buy()).length,0,'tắt thông báo'); await P('wt:'+A); r=await buy(); if(r.length!==1)console.log(r); assert.equal(r.length,1);
+await P(`wc:${A}:eth`); assert.equal((await buy()).length,0,'tắt mạng'); await P(`wc:${A}:eth`); assert.equal((await buy()).length,1);
+await P(`we:${A}:buy`); assert.equal((await buy()).length,0,'tắt loại tin'); await P(`we:${A}:buy`); assert.equal(S.cfg[A].ev,undefined); assert.equal((await buy()).length,1);
+await P('wi:'+A); assert.match(await M.command('abc',{}),/Chưa đọc/); assert.match((await M.command('60k',{})).t,/\$60\.0K<\/b> \(riêng/); assert.equal((await buy()).length,0,'mức tiền riêng'); await P(`wm:${A}:-`); assert.equal(S.cfg[A].min,50000); await P(`wm:${A}:d`); assert.equal((await buy()).length,1);
+await P('wr:'+A); assert.match((await M.command('VÍ NHÀ CÁI AIOZ',{})).t,/VÍ NHÀ CÁI AIOZ/);
+await P('wf:'+A); r=await buy(); assert.match(r[0],/^⭐ VÍ NHÀ CÁI AIOZ · ETH/); assert.equal((await P('wx:'+A))[2],true);
+await P(`wc:${A}:bsc`); await P(`wA:${A}:n`); await P(`wB:${A}:n`); assert.deepEqual(S.cfg[B].off,['bsc']); await P(`wa:${A}:1`);
+await P('ma:0'); assert(!M.walletsOn('eth').has(A)); await P('ma:1');
+// xoá
+await P('wd:'+B); await P('wD:'+B); assert(!M.W.has(B)); 
+// thêm hàng loạt, đủ kiểu định dạng
+const pw=M.parseWallets(`address,name\r\n${B},"Quỹ, B"\nCá 2: 0x${'AB'.repeat(20)}\n0x${'cd'.repeat(32)}\n0x${'11'.repeat(20)} 0x${'22'.repeat(20)}`); assert.deepEqual([...pw],[[B,'Quỹ B'],['0x'+'ab'.repeat(20),'Cá 2'],['0x'+'11'.repeat(20),''],['0x'+'22'.repeat(20),'']]);
+const many=Array.from({length:6000},(_,i)=>'0x'+(i+1e6).toString(16).padStart(40,'3')+' Ví số '+i).join('\n'); const im=M.importText(many); assert.match(im.t,/bỏ qua 1001 ví/); assert.equal(Object.keys(S.manual).length,5000);
+for(const v of ['my','fav','off','q','hl','proj'])for(const pg of [0,3,9999]){const l=M.listPage(v,pg);assert(l.t.length<4000);assert(l.k.flat().every(b=>Buffer.byteLength(b.callback_data)<=64));}
+assert.match((await M.command('/tim ví số 4321',{})).k[0][0].text,/Ví số 4321/); assert.match((await M.command('/tim aioz',{})).k[0][0].text,/⭐ VÍ NHÀ CÁI AIOZ/);
+const csv=M.exportCsv(); assert.equal(M.parseWallets(csv).size,5000); assert.equal(M.parseWallets(csv).get(A),'VÍ NHÀ CÁI AIOZ');
+sc.calls=0; const t0=Date.now(); r=await buy(); assert.equal(r.length,1,'5000 ví vẫn bắt được'); console.log('5000 ví:',sc.calls,'lượt gọi,',Date.now()-t0,'ms, topics/lượt',sc.rpc.eps.map(e=>e.tp).join('/'));
+// Arc: một khoản USDC sinh 2 log, chỉ báo 1 lần và tính đúng 1 lần
+head+=60; const ar=new M.Scanner('arc'); for(let i=0;i<4;i++)try{await ar.cycle();break;}catch{} const SYS='0x'+'f'.repeat(39)+'e',U6='0x3600000000000000000000000000000000000000';
+tx(999,head+1,A,U6,0,[tr(SYS,A,POOL,90000,18),tr(U6,A,POOL,90000,6)]); head+=9; for(let i=0;i<4;i++)try{await ar.cycle();break;}catch(e){} r=q(); assert.equal(r.length,1); assert.match(r[0],/Đã gửi: 90,000\.00 USDC \(~\$90\.0K\)/);
+
+// --- 6. NFT không được báo, LP vẫn báo
+S.cfg={}; M.rebuild(); q(); const T4=(c,f,t,id)=>({address:c,topics:[T,pad(f),pad(t),h(id)],data:'0x'}), NF='0x'+'19'.repeat(20), S1155='0xc3d58168c5ae7397731d063d5bbf3d657854427343f4c083240f7aacaa2d0f62';
+let ni=5e6; const go=async(from,to,val,logs,bal)=>{tx(++ni,head+1,from,to,val,logs);if(bal)setBal(A,head+1,bal);return (await step()).concat(await step(6));};
+assert.equal((await go(A,NF,20,[T4(NF,POOL,A,1)],900)).length,0,'mua NFT'); assert.equal((await go(A,NF,20,[T4(NF,Z,A,2)],880)).length,0,'mint NFT');
+assert.equal((await go(A,NF,20,[{address:NF,topics:[S1155,pad(POOL),pad(POOL),pad(A)],data:'0x'+w(1)+w(1)}],860)).length,0,'NFT 1155');
+assert.equal((await go(POOL,NF,0,[T4(NF,A,POOL,3)],880)).length,0,'bán NFT nhận ETH'); assert.equal((await go(POOL,NF,0,[T4(NF,A,POOL,4),tr(WETH,POOL,A,20,18)])).length,0,'bán NFT nhận WETH');
+r=await go(A,NF,0,[tr(USDC,A,POOL,50000,6),T4(NF,Z,A,5),{address:NF,topics:['0x3067048beee31b25b2f1681f88dac838c8bba36af25bfb2b7cf7473a5847e35f',h(5)],data:'0x'}]); assert.equal(r.length,1); assert.match(r[0],/Đã stake\/gửi: 50,000\.00 USDC/);
+assert.equal((await go(A,B,20,[],860)).length,1,'chuyển ETH thường vẫn báo');
+// --- 7. bảo mật
+assert.equal(M.claim(1,'/start'),'ask'); for(let i=0;i<5;i++)assert.equal(M.claim(1,'/start sai'),'bad'); assert.equal(M.claim(1,'/start MaBiMat99'),'lock'); assert.equal(M.claim(2,'/start MaBiMat99'),'ok');
+assert(M.looksSecret('0x'+'ab'.repeat(32))&&M.looksSecret('apple river stone cloud tiger lemon ocean piano chair grape house zebra')); assert(!M.looksSecret(A)&&!M.looksSecret('/them '+A+' Cá')&&!M.looksSecret('Ví nhà cái AIOZ'));
+assert.equal(M.cleanLabel('Claim https://evil.com/x @scam t.me/abc'),'Claim  scam t me abc'); assert.equal(M.cleanLabel('vitalik.eth'),'vitalik.eth');
+assert(!M.redact('lỗi 123456789:'+'A'.repeat(35)).includes('AAAA')); for(const u of ['http://a.com','https://127.0.0.1','https://localhost','https://[::1]/','https://169.254.169.254/x','https://x.internal','https://a.com:22'])assert(!M.safeRpcUrl(u),u); assert(M.safeRpcUrl('https://eth.drpc.org'));
+assert.equal(M.checkRpc('eth_getLogs',[{address:A,topics:[T],data:'0x',transactionHash:'"><a href=x>'}]).length,0); assert.throws(()=>M.checkRpc('eth_getTransactionByHash',{hash:'<b>',from:A}));
+
+// --- 8. nhiều người dùng: tách biệt hoàn toàn
+q(); G.lists.hl={}; G.lists.dex=[]; S.manual={}; M.rebuildAll(); M.importText(A+' Cá của chủ'); S.min.manual=5000;
+const code=M.invite(); assert.equal(M.redeem(2,'Lan','sai'),'bad'); assert.equal(M.redeem(2,'Lan <b>',code),'ok'); assert.equal(M.redeem(3,'Kẻ xài lại',code),'bad','link chỉ dùng một lần');
+const c2=M.invite(); G.invites[Object.keys(G.invites)[0]]=Date.now()-1; assert.equal(M.redeem(3,'Trễ',c2),'bad','link hết hạn');
+const U2=G.users[2], in2=f=>M.als.run(U2,f); G.maxGuests=1; assert.equal(M.redeem(4,'Dư',M.invite()),'full'); G.maxGuests=10;
+assert.equal(Object.keys(U2.manual).length,0); in2(()=>M.importText(A+' Ví Lan đặt')); in2(()=>{U2.min.manual=100000;});
+const both=async()=>{const i=7e6+Math.floor(Math.random()*1e6);tx(i,head+1,A,POOL,0,[tr(USDC,A,POOL,50000,6),tr(PEPE,POOL,A,5e9,18)]);head+=3;await run();const x=M.drain();head+=6;await run();return x.concat(M.drain()).map(m=>[m.uid,strip(m.text)]);};
+r=await both(); assert.deepEqual(r.map(x=>x[0]),[1],'mức tiền riêng'); assert.match(r[0][1],/Cá của chủ/); assert.doesNotMatch(r[0][1],/Lan/);
+U2.min.manual=1000; r=await both(); assert.deepEqual(r.map(x=>x[0]).sort(),[1,2]); assert.match(r.find(x=>x[0]===2)[1],/Ví Lan đặt/); assert.doesNotMatch(r.find(x=>x[0]===2)[1],/Cá của chủ/);
+in2(()=>M.press('wt:'+A)); r=await both(); assert.deepEqual(r.map(x=>x[0]),[1],'tắt thông báo riêng'); in2(()=>M.press('wt:'+A));
+M.press('c:eth'); r=await both(); assert.deepEqual(r.map(x=>x[0]),[2],'tắt mạng riêng'); M.press('c:eth'); await both();
+in2(()=>M.press('pause')); r=await both(); assert.deepEqual(r.map(x=>x[0]),[1]); in2(()=>M.press('pause')); await both();
+// Hyperliquid cho hai người, chỉ hỏi API một lần
+for(let i=0;i<3;i++)M.onTrade({coin:'ETH',px:'4000',sz:'100',time:Date.now(),tid:900+i,users:[POOL,A]}); for(const o of M.HL.agg.values())o.last-=20000; await M.hlFlush(); await M.sleep(7000); r=M.drain(); assert.deepEqual(r.map(x=>x.uid).sort(),[1,2]);
+// khách không đụng được vào phần của chủ
+for(const d of ['us','ui','uv:1','uD:1','um:+','ug:+'])assert.equal(in2(()=>M.press(d))[0],null,d); assert.equal(G.guestMax,500); assert(G.users[1]);
+assert.doesNotMatch(await in2(()=>M.command('/rpc eth https://evil.com',{})),/Đã thêm/); assert(!in2(()=>M.menu()).k.flat().some(b=>/Người dùng/.test(b.text))); assert(M.menu().k.flat().some(b=>/Người dùng/.test(b.text)));
+assert.match(in2(()=>M.importText(many)).t,/vì đủ 500/); assert.equal(Object.keys(U2.manual).length,500);
+assert.match(M.usersPage().t,/1\/10/); assert.match(M.press('uv:2')[0].t,/Lan &lt;b&gt;/); assert.doesNotMatch(JSON.stringify([M.usersPage(),M.press('uv:2')[0]]),new RegExp(A)); M.press('uD:2'); assert(!G.users[2]); assert.equal(M.W.get(A).length,1);
+// chuyển dữ liệu bản cũ
+const keep={...G.users}; for(const k in G.users)delete G.users[k]; Object.assign(G,{manual:{[B]:'Ví cũ'},min:{hl:1,smart:2,proj:3,manual:4},stats:{sent:9}}); M.migrate(); assert.equal(G.users[1].manual[B],'Ví cũ'); assert.equal(G.users[1].min.manual,4); assert.equal(G.users[1].sent,9); assert.equal(G.manual,undefined); assert(G.users[1].events.buy);
+
+// --- 9. thông số cuối tin
+G.sup={PEPE:420e12}; let ft=await M.hlCoinStats('kPEPE'); assert.equal(Math.round(ft.fdv/1e6),4200); G.sup=undefined;
+ft=await M.footer(()=>Promise.reject(new Error('x')),[['A','https://a.com/?x=1&y="']],''); assert.match(ft,/Giá: <b>chưa có dữ liệu/); assert.match(ft,/x=1&amp;y=&quot;/);
+assert.match((M.als.enterWith(G.users[1]),await M.command('/nutmua Maestro https://t.me/maestro?start='+A+'-r-abc',{})),/Đã thêm nút mua/); assert.deepEqual(M.buyLinks('bsc',PEPE).map(x=>x[0]),['Maestro','PancakeSwap','Jumper']); assert.equal(M.buyLinks('bsc',PEPE)[0][1],'https://t.me/maestro?start='+PEPE+'-r-abc'); assert.match(await M.command('/nutmua X http://x.com',{}),/Thêm nút mua/);
+
+// --- 10. hai mẫu tin: ví cá nhân gọn, smart money/dự án đầy đủ
+{ const me1=G.users[1]; M.als.enterWith(me1); me1.manual={[A]:'VÍ ALPHA BINANCE'}; me1.cfg={}; me1.min={hl:1e5,smart:1e4,proj:5e4,manual:10}; G.buyBots=[]; M.setBotName('thu_bot'); M.rebuildAll(); q(); head+=20; await run(); q();
+tx(9001,head+1,A,POOL,0,[tr(PEPE,A,POOL,2.1e6,18)]); head+=3; await run(); let raw=M.drain(); assert.equal(raw.length,1); assert.equal(raw[0].bare,true); assert.match(raw[0].text,/start=w_0xa1a1/); console.log('\n'+strip(raw[0].text)+'\n'); assert.match(strip(raw[0].text),/^VÍ ALPHA BINANCE · ETH \| ✏️\nĐã gửi: 2\.10M PEPE \(~\$21\) Đến: 0xc3c3…c3c3\n\nGiá/);
+assert.match((await M.command('/start w_'+A,{})).t,/VÍ ALPHA BINANCE/); assert.match(await M.command('/start w_'+POOL,{}),/không có trong/);
+me1.manual={}; G.coins=[{rank:9,sym:'LINK',ck:'eth',key:'eth:x',a:PEPE}]; G.coinWallets={'eth:x':{w:[{a:A,role:'Deployer'}],t:Date.now()}}; me1.groups.proj=true; M.rebuildAll(); head+=20; await run(); q();
+tx(9002,head+1,A,POOL,0,[tr(PEPE,A,POOL,9e9,18)]); head+=3; await run(); raw=M.drain(); assert.equal(raw.length,1); assert(!raw[0].bare); console.log(strip(raw[0].text)); assert.match(strip(raw[0].text),/^📤 CHUYỂN PEPE · \$90\.0K\n🏗 LINK · Deployer[\s\S]*Buy: Uniswap \/ Jumper\nTXID: 0x0000…9002$/); }
+
+// --- 11. băng thông: số dư gọn, tự lùi về cách cũ, tự giãn nhịp
+{ const ep=sc.rpc.eps.find(e=>e.compact); assert(ep,'dùng cách gọn'); noCompact=true; const s2=new M.Scanner('eth'), e2={u:'https://eth.merkle.io',tp:1000,bad:0,until:0}; const v=await s2.balAt(e2,Array.from({length:700},(_,i)=>i?POOL:A),head); assert.equal(v.length,700); assert.equal(v[0],getBal(A,head)); assert.equal(e2.compact,false); noCompact=false;
+M.net.log=[[Date.now()-600000,0,0]]; M.net.out=6e8; M.net.in=0; M.net.f=1; const g=M.netMonth(); assert(g>2000); for(let i=0;i<5;i++)M.netTick(); assert(M.net.f>3,'vượt gói thì giãn nhịp '+M.net.f); M.net.log=[[Date.now()-600000,M.net.in,M.net.out]]; for(let i=0;i<80;i++)M.netTick(); assert.equal(M.net.f,1,'nhẹ lại thì về nhịp thường'); }
+console.log('RPC calls',rpcCalls,'\nTẤT CẢ ĐẠT'); process.exit(0);
