@@ -1,3 +1,3 @@
-2.7.0
-a467e83bc3d65c0230294030abaadb3e974b095d1ec19d31519deb4bedd2f48e
-Báo nhanh hơn nhiều: gửi tin ngay rồi mới điền FDV, KL. Ví tự thêm được ưu tiên. Trang Tình trạng hiện số giây trễ.
+3.0.0
+42d4b68fb9d587e17e75c12f9a4f07ade72285d31fecdc28bf83a177aafbd7c8
+8 tính năng mới: nhiều ví cùng mua, tên sàn trên BNB, cảnh báo coin nguy hiểm, chấm điểm ví, gợi ý ví phụ, tổng kết 21:00, coin lạ vào ví Upbit/Bithumb, mạng Solana. Xem ở menu, nút Tính năng.
