@@ -207,4 +207,16 @@ console.log('RPC calls',rpcCalls,'\nTẤT CẢ ĐẠT')
   tx(9203,head+1,Q,POOL,0,[tr(USDC,Q,POOL,2,6)]); head+=3; await go(); let o=mine(); assert.equal(o.length,1,'2$ thật thì phải báo'); assert.match(o[0],/Đã gửi: 2\.00 USDC/);
   setBal(Q,head+1,998.9999); head+=3; await go(); o=mine(); assert.equal(o.length,1); assert.match(o[0],/Đã gửi: 1\.00 ETH .*qua hợp đồng/); assert.doesNotMatch(o[0],/Giá: chưa có/);
   console.log('2.4.1 ĐẠT'); }
+// --- 2.5: nút Cập nhật
+{ const fs=await import('node:fs'), of=globalThis.fetch, cwd=process.cwd(), D='/tmp/wb-upd', V=M.VERSION, sum='ab'.repeat(32); fs.rmSync(D,{recursive:true,force:true}); fs.mkdirSync(D); process.chdir(D);
+  const U=process.env.DATA_DIR+'/cap-nhat'; fs.rmSync(U,{force:true}); let man='99.0.0\n'+sum+'\nSửa <b>lỗi</b>'; globalThis.fetch=async(u,o)=>String(u).includes('ban-moi.txt')?new Response(man):of(u,o);
+  const own=M.S.admin, me=M.als.getStore(); M.S.admin=me.id;
+  assert.match((await M.updatePage('up')).t,/chưa cài phần cập nhật/); fs.writeFileSync('cap-nhat.sh','');
+  M.S.admin=-1; assert.match((await M.updatePage('uq:'+sum.slice(0,16))).t,/Chỉ chủ bot/); assert(!fs.existsSync(U)); M.S.admin=me.id;
+  assert.match((await M.updatePage('uq:'+sum.slice(0,16))).t,/đã cũ/); assert(!fs.existsSync(U),'chưa xem thì không cài được');
+  man=V+'\n'+sum; assert.match((await M.updatePage('up')).t,/mới nhất/); man='1.0.0\n'+sum; assert.match((await M.updatePage('up')).t,/mới nhất/); man='9.9.9\nxyz'; assert.match((await M.updatePage('up')).t,/không đúng dạng/);
+  man='99.0.0\n'+sum+'\nSửa <b>lỗi</b>'; let g=await M.updatePage('up'); assert.match(g.t,/CÓ BẢN MỚI 99\.0\.0/); assert(g.t.includes('&lt;b&gt;')); for(const r of g.k)for(const b of r)assert(Buffer.byteLength(b.callback_data)<=64);
+  g=await M.updatePage(g.k[0][0].callback_data); assert.match(g.t,/Đang cài/); assert.equal(fs.readFileSync(U,'utf8'),sum); assert.match((await M.updatePage('up')).t,/Đang cập nhật/);
+  assert.equal(M.updateResult(),null); fs.writeFileSync('ket-qua','111 xong 99.0.0\n'); assert.match(M.updateResult(),/Đã cập nhật/); assert.equal(M.updateResult(),null,'chỉ báo một lần'); fs.writeFileSync('ket-qua','112 tra-lai 99.0.0\n'); assert.match(M.updateResult(),/quay về/); fs.writeFileSync('ket-qua','113 loi sai-van-tay\n'); assert.match(M.updateResult(),/sai dấu vân tay/);
+  assert.equal(JSON.parse(fs.readFileSync(new URL('../package.json',import.meta.url))).version,V); M.S.admin=own; globalThis.fetch=of; process.chdir(cwd); fs.rmSync(U,{force:true}); console.log('2.5 ĐẠT'); }
 process.exit(0);

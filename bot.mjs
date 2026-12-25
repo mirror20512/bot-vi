@@ -19,6 +19,7 @@ const OWNER_CODE = (ENV.OWNER_CODE || '').trim(); // mật khẩu nhận quyền
 const SHARED = ENV.SHARED_HOST === '1'; // chạy chung máy với trang arbitrage: nhường bớt lượt gọi API dùng chung IP
 const DATA_DIR = ENV.DATA_DIR || './data';
 const FILE = path.join(DATA_DIR, 'state.json');
+export const VERSION = '2.5.0';
 
 // ---------------------------------------------------------------- tiện ích ---
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -1106,7 +1107,7 @@ export function menu(p = 'main') {
   if (p === 'st') {
     const ago = t => t ? `${Math.round((now() - t) / 60000)} phút trước` : 'chưa có';
     const done = S.coins.slice(0, me().n.proj).filter(c => S.coinWallets[c.key]).length, tot = Math.min(me().n.proj, S.coins.length);
-    return { t: `<b>🩺 TÌNH TRẠNG</b>\n\nHyperliquid: ${HL.up ? `🟢 nghe ${HL.subs} thị trường` : '🔴 đang nối lại'}${HL.err ? ` (${esc(HL.err)})` : ''}\nTop Hyperliquid: cập nhật ${ago(S.ts.hl)}\nSmart money DEX: cập nhật ${ago(S.ts.dex)}, ${Object.keys(S.dexPnl).length} ví đang chấm điểm\nDự án: đã dò ${done}/${tot} coin có contract EVM (${esc(S.coinSrc || '...')})\nTin đang chờ gửi: ${rt().q.length}\nBăng thông: khoảng ${Math.round(netMonth())} GB/tháng (giữ dưới ${NET_GB})${net.f > 1.05 ? `, đang giãn nhịp ${net.f.toFixed(1)} lần` : ''}\nBản 2.4.1. ⚡ = đang báo tức thì\n\n${Object.keys(CHAINS).map(k => { const s = scanners[k]; if (me().chainsOff.includes(k)) return `⬜ ${CHAINS[k].name}: tắt`; const ok = s?.okAt && now() - s.okAt < 180000; return `${ok ? s.natErr ? '🟡' : '🟢' : '🔴'} ${CHAINS[k].name}${ok ? (s.natErr ? ': chưa đọc được coin gốc' : s.took > 60000 ? `: ${Math.round(s.took / 1000)}s/vòng` : '') : ': ' + esc(redact(s?.err || '').slice(0, 60))}${ok && s.live?.up ? ' ⚡' : ''}${s?.lost ? ` (bỏ lỡ ${s.lost} giao dịch)` : ''}${s?.skipped ? ` (bỏ lỡ ${s.skipped} block)` : ''}`; }).join('\n')}`, k: [[b('🔄 Xem lại', 'p:st')], back] };
+    return { t: `<b>🩺 TÌNH TRẠNG</b>\n\nHyperliquid: ${HL.up ? `🟢 nghe ${HL.subs} thị trường` : '🔴 đang nối lại'}${HL.err ? ` (${esc(HL.err)})` : ''}\nTop Hyperliquid: cập nhật ${ago(S.ts.hl)}\nSmart money DEX: cập nhật ${ago(S.ts.dex)}, ${Object.keys(S.dexPnl).length} ví đang chấm điểm\nDự án: đã dò ${done}/${tot} coin có contract EVM (${esc(S.coinSrc || '...')})\nTin đang chờ gửi: ${rt().q.length}\nBăng thông: khoảng ${Math.round(netMonth())} GB/tháng (giữ dưới ${NET_GB})${net.f > 1.05 ? `, đang giãn nhịp ${net.f.toFixed(1)} lần` : ''}\nBản ${VERSION}. ⚡ = đang báo tức thì\n\n${Object.keys(CHAINS).map(k => { const s = scanners[k]; if (me().chainsOff.includes(k)) return `⬜ ${CHAINS[k].name}: tắt`; const ok = s?.okAt && now() - s.okAt < 180000; return `${ok ? s.natErr ? '🟡' : '🟢' : '🔴'} ${CHAINS[k].name}${ok ? (s.natErr ? ': chưa đọc được coin gốc' : s.took > 60000 ? `: ${Math.round(s.took / 1000)}s/vòng` : '') : ': ' + esc(redact(s?.err || '').slice(0, 60))}${ok && s.live?.up ? ' ⚡' : ''}${s?.lost ? ` (bỏ lỡ ${s.lost} giao dịch)` : ''}${s?.skipped ? ` (bỏ lỡ ${s.skipped} block)` : ''}`; }).join('\n')}`, k: [[b('🔄 Xem lại', 'p:st'), ...(isOwner() ? [b('⬆️ Cập nhật', 'up')] : [])], back] };
   }
 }
 // ------------------------------------------- danh sách ví + chỉnh từng ví ---
@@ -1331,9 +1332,37 @@ async function stranger(m) { // người chưa có quyền: chỉ xử lý mã c
   }
   await as(S.users[id], () => say(id, menu()));
 }
+// --------------------------------------------------------- nút Cập nhật ---
+// Bot KHÔNG tự sửa được mã của mình: nó chỉ ghi mã vân tay của bản chủ bot đã duyệt, cap-nhat.sh chạy ngoài bot mới tải và thay
+const NEW = 'https://raw.githubusercontent.com/mirror20512/bot-vi/main/ban-moi.txt', UPD = path.join(DATA_DIR, 'cap-nhat');
+const newer = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i]; return false; };
+const UPERR = { 'khong-tai-duoc': 'không tải được từ GitHub', 'khong-khop-ban-da-duyet': 'bản trên GitHub vừa thay đổi so với lúc bạn duyệt', 'sai-van-tay': 'file tải về sai dấu vân tay', 'khong-moi-hon': 'không phải bản mới hơn' };
+let offer = null, updAt = 0;
+export async function updatePage(d) {
+  const stBack = [btn('↩️ Quay lại', 'p:st')];
+  if (!isOwner()) return { t: 'Chỉ chủ bot dùng được nút này.', k: [] };
+  if (!fs.existsSync('cap-nhat.sh')) return { t: 'Máy chủ này chưa cài phần cập nhật.', k: [stBack] };
+  if (now() - updAt < 300000) return { t: '⏳ Đang cập nhật, chờ vài phút. Xong bot sẽ nhắn.', k: [stBack] };
+  if (d.startsWith('uq:')) {
+    if (!offer || offer.sum.slice(0, 16) !== d.slice(3)) return { t: 'Nút này đã cũ. Bấm kiểm tra lại.', k: [[btn('⬆️ Kiểm tra lại', 'up')], stBack] };
+    flush(); fs.writeFileSync(UPD + '.tmp', offer.sum, { mode: 0o600 }); fs.renameSync(UPD + '.tmp', UPD); updAt = now(); const v = offer.v; offer = null;
+    return { t: `⏳ Đang cài bản <b>${v}</b>. Bot nghỉ khoảng nửa phút rồi nhắn kết quả. Ví và cài đặt giữ nguyên.`, k: [] };
+  }
+  let l; try { l = String(await (await fetch(NEW, { cache: 'no-store', signal: AbortSignal.timeout(20000) }).then(x => { if (!x.ok) throw new Error('HTTP ' + x.status); return x; })).text()).slice(0, 3000).split(/\r?\n/); } catch (e) { log('Cập nhật:', e.message); return { t: '🔴 Chưa hỏi được GitHub. Thử lại sau ít phút.', k: [[btn('🔄 Thử lại', 'up')], stBack] }; }
+  const [v, sum] = l; if (!/^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(v) || !/^[0-9a-f]{64}$/.test(sum)) return { t: '🔴 Thông tin bản mới không đúng dạng nên mình không cài.', k: [stBack] };
+  if (!newer(v, VERSION)) return { t: `✅ Đang dùng bản mới nhất: <b>${VERSION}</b>`, k: [stBack] };
+  offer = { v, sum }; return { t: `⬆️ <b>CÓ BẢN MỚI ${v}</b> (đang dùng ${VERSION})\n\n${esc(l.slice(2).join('\n').trim().slice(0, 1500))}\n\nChỉ cài khi bạn đang chờ bản này. Thấy lạ thì đừng bấm.\nVân tay: <code>${sum.slice(0, 16)}</code>`, k: [[btn('✅ Cài bản này', 'uq:' + sum.slice(0, 16)), btn('❌ Thôi', 'p:st')]] };
+}
+export function updateResult() { // cap-nhat.sh ghi kết quả vào file mà bot chỉ đọc được
+  let x; try { x = fs.readFileSync('ket-qua', 'utf8').trim().split(' '); } catch { return null; }
+  if (x.length !== 3 || S.updSeen === x[0]) return null; S.updSeen = x[0]; save(); flush(); updAt = 0;
+  return x[1] === 'xong' ? `✅ Đã cập nhật lên bản <b>${esc(x[2])}</b>. Ví và cài đặt giữ nguyên.` : x[1] === 'tra-lai' ? `⚠️ Bản ${esc(x[2])} không chạy được nên đã tự quay về bản <b>${VERSION}</b>. Bot vẫn hoạt động bình thường.` : `⚠️ Chưa cập nhật được: ${UPERR[x[2]] || 'lỗi trên máy chủ'}. Vẫn dùng bản <b>${VERSION}</b>. Thử lại sau 5 phút.`;
+}
+
 async function onUpdate(u) { // chạy trong ngữ cảnh của đúng người gửi
   const id = me().id, m = u.message, q = u.callback_query;
   if (q) {
+    if (/^(up$|uq:)/.test(q.data || '')) { await tg('answerCallbackQuery', { callback_query_id: q.id }).catch(() => {}); return q.message?.chat.type === 'private' ? say(id, await updatePage(q.data)) : undefined; }
     const [pg0, note, fresh] = press(String(q.data || '')), pg = S.users[id] && typeof pg0 === 'string' ? menu(pg0) : pg0; await tg('answerCallbackQuery', { callback_query_id: q.id, text: note || undefined });
     if (pg && (fresh || q.message?.chat.type !== 'private')) await say(id, pg); // bấm trong nhóm -> bảng cài đặt gửi riêng, không lộ ra nhóm
     else if (pg && q.message) try { await tg('editMessageText', { chat_id: q.message.chat.id, message_id: q.message.message_id, ...prep(pg) }); } catch (e) { if (!/not modified/.test(e.message)) throw e; }
@@ -1372,7 +1401,7 @@ async function botLoop() {
   let off = 0; if (!S.admin && OWNER_CODE.length < 8) log('CHƯA ĐẶT OWNER_CODE: chưa ai nhận quyền chủ bot được');
   const CMD = [['menu', 'Bảng điều khiển'], ['vi', 'Danh sách ví, chỉnh từng ví'], ['them', 'Thêm một hoặc nhiều ví'], ['tim', 'Tìm ví: /tim tên'], ['xuat', 'Tải danh sách ví về'], ['soluong', 'Chỉnh số lượng ví'], ['min', 'Chỉnh mức tiền báo'], ['kenh', 'Gửi tin vào kênh/nhóm'], ['tinhtrang', 'Kiểm tra bot']];
   for (;;) {
-    if (!botName) try { await tg('deleteWebhook'); botName = (await tg('getMe')).username; await tg('setMyCommands', { commands: CMD.map(([command, description]) => ({ command, description })) }); } catch (e) { log('Telegram:', e.message); }
+    if (!botName) try { await tg('deleteWebhook'); botName = (await tg('getMe')).username; try { fs.writeFileSync(path.join(DATA_DIR, 'song'), VERSION, { mode: 0o600 }); } catch {} await tg('setMyCommands', { commands: CMD.map(([command, description]) => ({ command, description })) }); } catch (e) { log('Telegram:', e.message); }
     let ups; try { ups = await tg('getUpdates', { offset: off, timeout: 25, allowed_updates: ['message', 'callback_query', 'my_chat_member'] }, 40000); } catch (e) { log('Telegram:', e.message); await sleep(e.code === 409 ? 15000 : 5000); continue; }
     for (const u of ups) { off = u.update_id + 1; try { dispatch(u); } catch (e) { log('Xử lý tin nhắn:', e.message); } }
   }
@@ -1387,7 +1416,7 @@ export async function main() {
   loadState(); known = new Set(S.coins.map(c => c.key)); rebuildAll(); sending = true;
   process.on('unhandledRejection', e => log('Lỗi ngầm:', e?.message || e)); process.on('uncaughtException', e => log('Lỗi:', e?.stack || e));
   for (const s of ['SIGTERM', 'SIGINT']) process.on(s, () => { flush(); process.exit(0); });
-  setInterval(flush, 10000); setInterval(netTick, 60000); setInterval(() => hlFlush().catch(e => log(e.message)), 3000);
+  setInterval(flush, 10000); setInterval(() => { const t = S.admin && updateResult(); if (t) say(S.admin, t).catch(e => log('Báo cập nhật:', e.message)); }, 5000); setInterval(netTick, 60000); setInterval(() => hlFlush().catch(e => log(e.message)), 3000);
   log('Bot khởi động:', users().length, 'người dùng,', W.size, 'ví');
   for (const ck in CHAINS) { const s = scanners[ck] ||= new Scanner(ck); s.loop(); if (LIVE[ck]) { (s.live = new Live(s)).loop(); s.fastLoop(); } }
   botLoop(); hlLoop(); ledgerLoop(); projectLoop();
