@@ -174,4 +174,28 @@ tx(9002,head+1,A,POOL,0,[tr(PEPE,A,POOL,9e9,18)]); head+=3; await run(); raw=M.d
 // --- 11. băng thông: số dư gọn, tự lùi về cách cũ, tự giãn nhịp
 { const ep=sc.rpc.eps.find(e=>e.compact); assert(ep,'dùng cách gọn'); noCompact=true; const s2=new M.Scanner('eth'), e2={u:'https://eth.merkle.io',tp:1000,bad:0,until:0}; const v=await s2.balAt(e2,Array.from({length:700},(_,i)=>i?POOL:A),head); assert.equal(v.length,700); assert.equal(v[0],getBal(A,head)); assert.equal(e2.compact,false); noCompact=false;
 M.net.log=[[Date.now()-600000,0,0]]; M.net.out=6e8; M.net.in=0; M.net.f=1; const g=M.netMonth(); assert(g>2000); for(let i=0;i<5;i++)M.netTick(); assert(M.net.f>3,'vượt gói thì giãn nhịp '+M.net.f); M.net.log=[[Date.now()-600000,M.net.in,M.net.out]]; for(let i=0;i<80;i++)M.netTick(); assert.equal(M.net.f,1,'nhẹ lại thì về nhịp thường'); }
-console.log('RPC calls',rpcCalls,'\nTẤT CẢ ĐẠT'); process.exit(0);
+console.log('RPC calls',rpcCalls,'\nTẤT CẢ ĐẠT')
+// --- 2.4: không bỏ mất giao dịch khi RPC/nguồn giá trục trặc, và báo tức thì qua WebSocket
+{ const wait=ms=>new Promise(r=>setTimeout(r,ms)), of=globalThis.fetch, C1='0x'+'5a'.repeat(20), C2='0x'+'5b'.repeat(20); failFirst=false; M.drain();
+  let subs={}, sid=0, ws=null, maxT=1e9, dropWs=false; const push=i=>{for(const l of txs[h(i)].logs)for(const[k,t]of Object.entries(subs))if(t.every((x,j)=>x===null||(Array.isArray(x)?x.includes(l.topics[j]):x===l.topics[j])))ws.onmessage({data:JSON.stringify({jsonrpc:'2.0',method:'eth_subscription',params:{subscription:k,result:l}})});};
+  globalThis.WebSocket=class{constructor(u){assert.match(u,/^wss:\/\//);ws=this;subs={};setTimeout(()=>this.onopen?.(),5);}send(m){const j=JSON.parse(m);let result=true,error;if(j.method==='eth_subscribe'){const t=j.params[1].topics;if((t[1]||t[2]).length>maxT)error={message:'too many topics'};else subs[result='0x'+(++sid).toString(16)]=t;}else if(j.method==='eth_unsubscribe')delete subs[j.params[0]];setTimeout(()=>this.onmessage?.({data:JSON.stringify({jsonrpc:'2.0',id:j.id,...(error?{error}:{result})})}),2);}close(){this.onclose?.();}};
+  await M.command('/them '+C1+' VÍ MẠNH',{}); await M.command('/min vitoi 10',{}); const s4=new M.Scanner('eth'); await (async()=>{for(let i=0;i<4;i++)try{return await s4.cycle();}catch{}})(); M.drain();
+  s4.live=new M.Live(s4); const lv=s4.live; lv.part=60; for(let i=0;i<70;i++)await M.command('/them 0x'+(1000+i).toString(16).padStart(40,'8')+' phụ',{}); maxT=30; lv.run(); await wait(1500);  assert(lv.up>0&&lv.part<=30,'tự chia nhỏ khi máy chủ giới hạn số ví');
+  tx(9101,head+1,C1,POOL,0,[tr(USDC,C1,POOL,350,6)]); head+=2; let t0=Date.now(); push(9101); let o=[]; while(!o.length&&Date.now()-t0<4000){await wait(20);o=M.drain();} assert.equal(o.length,1); assert.match(strip(o[0].text),/VÍ MẠNH · ETH[\s\S]*Đã gửi: 350\.00 USDC/); console.log('báo tức thì sau',Date.now()-t0,'ms');
+  await (async()=>{for(let i=0;i<4;i++)try{return await s4.cycle();}catch{}})(); o=M.drain(); assert(!o.some(x=>x.text.includes('350.00')),'vòng quét không được báo lặp'); assert.equal(o.length,0,'không báo giao dịch có trước lúc bot bật');
+  await M.command('/them '+C2+' VÍ MỚI',{}); await wait(2600); const n=Object.keys(subs).length; assert(Object.values(subs).some(t=>JSON.stringify(t).includes('5b5b5b'))); 
+  // biên nhận tới trễ + nguồn giá sập rồi hồi
+  let miss=8, down=3; M.drain(); globalThis.fetch=async(u,q={})=>{const b=q.body&&String(u).indexOf('telegram')<0?JSON.parse(q.body):{}; if(b.method==='eth_getTransactionReceipt'&&miss-->0)return J({jsonrpc:'2.0',id:1,result:null}); return of(u,q);};
+  tx(9102,head+1,C2,POOL,0,[tr(USDC,C2,POOL,777,6)]); head+=2; push(9102); await wait(9000); o=M.drain(); assert.equal(o.length,1); assert.match(o[0].text,/777\.00/);
+  const NEW='0x'+'6c'.repeat(20); PX[NEW]=['NEWC',2,18]; globalThis.fetch=async(u,q={})=>(/dexscreener/.test(u)&&down-->0?new Response('x',{status:502}):of(u,q));
+  tx(9103,head+1,C2,POOL,0,[tr(NEW,C2,POOL,100,18)]); head+=2; push(9103); await wait(20000); o=M.drain(); assert.equal(o.length,1,'nguồn giá lỗi tạm thời thì báo muộn chứ không mất'); assert.match(strip(o[0].text),/NEWC/);
+  // log bị thu hồi (reorg) và log rác: im lặng
+  globalThis.fetch=of; ws.onmessage({data:JSON.stringify({method:'eth_subscription',params:{result:{...txs[h(9101)].logs[0],removed:true,transactionHash:h(9104)}}})}); ws.onmessage({data:'{rác'}); await wait(500); assert.equal(M.drain().length,0);
+  // coin gốc: vòng dày báo, vòng thường không báo lặp
+  await s4.fast(); tx(9105,head+1,C1,POOL,0.5,[]); setBal(C1,head+1,999.5); head+=3; await s4.fast(); o=M.drain(); assert.equal(o.length,1); assert.match(strip(o[0].text),/0\.50 ETH/); for(let i=0;i<4;i++)try{await s4.cycle();break;}catch{} assert.equal(M.drain().length,0);
+  // giới hạn tần suất không được làm hẹp khoảng quét
+  assert.equal(s4.lost,0);
+  const us=G.users, ts=G.ts.dex; G.users={}; G.ts.dex=0; await M.refreshDex(); assert.equal(G.ts.dex,0,'chưa có chủ thì chưa tính là đã chấm'); G.users=us; G.ts.dex=ts;
+  ws.close(); console.log('2.4 ĐẠT');
+}
+process.exit(0);

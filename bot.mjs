@@ -303,7 +303,7 @@ async function sender(u, r) {
 const pcache = new LRU(20000), llamaLim = limiter(200), dsLim = limiter(SHARED ? 100 : 200);
 let known = new Set(); // token có trong danh sách CMC: "mạng:địa chỉ"
 export async function getPrices(ck, addrs) {
-  const c = CHAINS[ck], out = {}, needD = [], needL = [];
+  const c = CHAINS[ck], out = {}, needD = [], needL = [], unsure = new Set();
   for (let a of new Set(addrs.map(lc))) {
     if (c.fix?.[a]) { out[a] = c.fix[a]; continue; }
     const hit = pcache.get(ck + ':' + a);
@@ -312,22 +312,22 @@ export async function getPrices(ck, addrs) {
   }
   const put = (a, o) => { const v = { t: now(), ...o }; pcache.set(ck + ':' + a, v); out[a] = v; };
   for (let i = 0; i < needD.length; i += 30) {
-    const part = needD.slice(i, i + 30); let pairs = null;
-    try { await dsLim(); pairs = await http(`https://api.dexscreener.com/tokens/v1/${c.ds}/${part.join(',')}`); } catch (e) { log('dexscreener', ck, e.message); }
+    const part = needD.slice(i, i + 30); let pairs = null, down = false;
+    try { await dsLim(); pairs = await http(`https://api.dexscreener.com/tokens/v1/${c.ds}/${part.join(',')}`); } catch (e) { down = true; log('dexscreener', ck, e.message); }
     const best = {};
     for (const p of Array.isArray(pairs) ? pairs : []) {
       const liq = p.liquidity?.usd || 0, b = lc(p.baseToken?.address), q = lc(p.quoteToken?.address), pu = +p.priceUsd, pn = +p.priceNative;
       if (part.includes(b) && pu > 0 && liq > (best[b]?.liq || 0)) best[b] = { p: pu, sym: p.baseToken.symbol, liq, mc: p.marketCap || p.fdv || 0 };
       if (part.includes(q) && pu > 0 && pn > 0 && liq > (best[q]?.liq || 0)) best[q] = { p: pu / pn, sym: p.quoteToken.symbol, liq, mc: 0 };
     }
-    for (const a of part) if (best[a]?.liq >= 50000) put(a, { ...best[a], sym: cleanSym(best[a].sym) }); else needL.push(a);
+    for (const a of part) if (best[a]?.liq >= 50000) put(a, { ...best[a], sym: cleanSym(best[a].sym) }); else { needL.push(a); if (down) unsure.add(a); }
   }
   for (let i = 0; i < needL.length; i += 60) {
     const part = needL.slice(i, i + 60); let r;
     try { await llamaLim(); r = (await http('https://coins.llama.fi/prices/current/' + part.map(a => `${c.ll}:${a}`).join(','))).coins; } catch (e) { log('llama', ck, e.message); continue; }
     for (const a of part) {
       const x = r[`${c.ll}:${a}`] || Object.entries(r).find(([k]) => lc(k) === `${c.ll}:${a}`)?.[1];
-      if (x && x.price > 0 && (x.confidence ?? 1) >= 0.9) put(a, { p: x.price, sym: cleanSym(x.symbol), dec: x.decimals, liq: Infinity, mc: 0 }); else put(a, { p: 0 });
+      if (x && x.price > 0 && (x.confidence ?? 1) >= 0.9) put(a, { p: x.price, sym: cleanSym(x.symbol), dec: x.decimals, liq: Infinity, mc: 0 }); else if (!unsure.has(a)) put(a, { p: 0 }); // DexScreener đang lỗi thì để trống, lát hỏi lại
     }
   }
   return out;
@@ -414,7 +414,7 @@ export class Rpc {
   constructor(ck) {
     this.ck = ck; const c = CHAINS[ck];
     const urls = [...(S.extraRpc[ck] || []), ...c.rpc];
-    this.eps = urls.map((u, i) => ({ u, range: 100, tp: 1000, bad: 0, until: 0, pri: i }));
+    this.eps = urls.map((u, i) => ({ u, range: 100, good: 0, tp: 1000, bad: 0, until: 0, pri: i }));
     if (ALCHEMY && c.al) this.eps.push({ u: `https://${c.al}.g.alchemy.com/v2/${ALCHEMY}`, range: 10, tp: 1000, bad: 0, until: 0, pri: 99, al: true });
   }
   list() { const t = now(); return this.eps.filter(e => e.until < t && !e.dead).sort((a, b) => a.bad - b.bad || a.pri - b.pri); }
@@ -463,10 +463,55 @@ const BAL_CODE = '60343803806034604039604001600060405b82811015602f57805160601c31
 export const encCompact = l => '0x' + BAL_CODE + l.map(a => lc(a).slice(2)).join('');
 export function decCompact(ret, n) { if (typeof ret !== 'string' || ret.length !== 2 + n * 32) throw new Error('số dư gọn: sai độ dài'); return Array.from({ length: n }, (_, i) => BigInt('0x' + ret.slice(2 + i * 32, 34 + i * 32))); }
 
+// ---------------------------------------------- nghe trực tiếp qua WebSocket ---
+// Mạng chính: máy chủ đẩy log của ví về ngay khi có block mới. Vòng quét bên dưới vẫn chạy song song làm lưới an toàn
+const LIVE = Object.fromEntries(['eth', 'bsc', 'base', 'arb', 'op', 'poly', 'avax'].map(k => [k, CHAINS[k].rpc.find(u => u.includes('publicnode')).replace('https:', 'wss:')]));
+const RETRY = [1500, 4000, 8000, 15000, 30000, 60000], LIVE_MAX = 2000;
+export class Live {
+  constructor(sc) { this.sc = sc; this.url = LIVE[sc.ck]; this.up = 0; this.part = 400; this.jobs = new Map(); this.id = 0; }
+  want() { const l = [...walletsOn(this.sc.ck)], p = l.filter(picked); return p.concat(l.filter(a => !picked(a))).slice(0, LIVE_MAX); }
+  async loop() { for (let f = 0; ; f++) { if (!this.want().length) { await sleep(3000); f = 0; continue; } const t = now(); await this.run(); if (now() - t > 120000) f = 0; await sleep(Math.min(300000, 2000 * 2 ** Math.min(f, 8))); } }
+  run() {
+    return new Promise(res => {
+      const ws = new WebSocket(this.url), pend = new Map(); let done = false, seen = now(), key = '', subs = [], busy = false, tick;
+      const end = () => { if (done) return; done = true; clearInterval(tick); clearTimeout(open); this.up = 0; for (const p of pend.values()) p(null); try { ws.close(); } catch {} res(); };
+      const open = setTimeout(end, 15000);
+      const ask = (method, params) => new Promise(ok => { const id = ++this.id, t = setTimeout(() => { pend.delete(id); ok(null); }, 15000); pend.set(id, r => { clearTimeout(t); pend.delete(id); ok(r); }); const m = JSON.stringify({ jsonrpc: '2.0', id, method, params }); net.out += m.length; try { ws.send(m); } catch { end(); } });
+      const sync = async () => { // danh sách ví đổi (thêm, xoá, tắt mạng) -> đăng ký lại, đăng ký mới xong mới bỏ cái cũ
+        if (busy || done) return; const l = this.want(), k = l.join(); if (k === key) return; busy = true; const mine = [];
+        try {
+          for (let i = 0; i < l.length;) {
+            const t = l.slice(i, i + this.part).map(pad), rs = []; for (const topics of [[T_TRANSFER, t], [T_TRANSFER, null, t]]) rs.push(await ask('eth_subscribe', ['logs', { topics }]));
+            for (const r of rs) if (typeof r?.result === 'string') mine.push(r.result);
+            if (rs.every(r => typeof r?.result === 'string')) i += this.part; else if (done || !rs.every(Boolean) || this.part <= 25) return end(); else this.part = Math.floor(this.part / 2);
+          }
+          const old = subs; subs = mine; key = k; this.up = l.length; for (const s of old) await ask('eth_unsubscribe', [s]);
+        } finally { busy = false; }
+      };
+      let beat = 0;
+      ws.onopen = () => { clearTimeout(open); seen = now(); sync(); tick = setInterval(() => { if (now() - seen > 60000) return end(); sync(); if (++beat % 10 === 0) ask('eth_blockNumber', []); }, 2000); };
+      ws.onmessage = m => {
+        seen = now(); const s = String(m.data); net.in += s.length + 60; let j; try { j = JSON.parse(s); } catch { return; }
+        if (j.id && pend.has(j.id)) return pend.get(j.id)(j);
+        if (j.method === 'eth_subscription') this.log(j.params?.result);
+      };
+      ws.onerror = end; ws.onclose = end;
+    });
+  }
+  log(l) {
+    const sc = this.sc; if (!okLog(l) || l.removed || !l.transactionHash || l.topics.length !== 3 || !l.data || l.data === '0x' || skipLog(sc.c, lc(l.address))) return;
+    const v = BigInt(l.data.slice(0, 66)), mine = walletsOn(sc.ck); if (!v) return;
+    for (const a of new Set([unpad(l.topics[1]), unpad(l.topics[2])])) if (mine.has(a)) {
+      const k = l.transactionHash + a; if (sc.seen.has(k)) continue; const j = this.jobs.get(k) || { h: l.transactionHash, a, l: [], b: Number(l.blockNumber) }; j.l.push([lc(l.address), v]); this.jobs.set(k, j);
+    }
+    if (this.jobs.size && !this.timer) this.timer = setTimeout(() => { this.timer = null; const js = [...this.jobs.values()]; this.jobs.clear(); sc.handle(js, sc.ep, 0, true).catch(e => log(sc.ck, 'nghe trực tiếp:', e.message)); }, 250); // gom các log của cùng một giao dịch
+  }
+}
+
 // --------------------------------------------------------- quét một mạng EVM ---
 const picked = a => (W.get(a) || []).some(u => rt(u).W.get(a)?.g.some(g => g === 'manual' || g === 'founder'));
 export class Scanner {
-  constructor(ck) { this.ck = ck; this.c = CHAINS[ck]; this.rpc = new Rpc(ck); this.last = 0; this.bal = new Map(); this.balBlock = 0; this.seen = new LRU(20000); this.okAt = 0; this.err = 'chưa quét'; this.skipped = 0; this.calls = 0; this.took = 0; }
+  constructor(ck) { this.ck = ck; this.c = CHAINS[ck]; this.rpc = new Rpc(ck); this.last = 0; this.bal = new Map(); this.balBlock = 0; this.seen = new LRU(20000); this.okAt = 0; this.err = 'chưa quét'; this.skipped = 0; this.calls = 0; this.took = 0; this.lost = 0; this.wait = 0; this.live = null; }
   every() { return (this.c.every || (this.c.id === 1 ? 15 : 20)) * 1000; }
   async loop() {
     await sleep(Math.random() * 8000);
@@ -480,18 +525,18 @@ export class Scanner {
   async cycle() {
     const p = await this.rpc.pick(); if (!p) throw new Error('mọi RPC đang lỗi');
     const { ep, head } = p, to = head - (this.c.bt < 1 ? 5 : 1);
-    if (!this.last) { this.last = to; await this.balances(ep, to, true); return; }
+    this.ep = ep; if (!this.last) { this.last = this.start = to; await this.balances(ep, to, true); return; }
     if (to <= this.last) return;
     const maxBack = Math.ceil(600 / this.c.bt); // tối đa bù lại 10 phút
     if (to - this.last > maxBack) { this.skipped += to - this.last - maxBack; this.last = to - maxBack; this.balBlock = 0; }
     const mine = walletsOn(this.ck), jobs = new Map();
     // Mạng phụ: ví bot tự tìm mà không có đồng nào trên mạng đó thì bỏ qua cho nhẹ. Ví tự thêm và founder luôn được quét đủ
     const all = !this.c.every || this.c.noNat || this.natErr || !this.bal.size, addrs = all ? [...mine] : [...mine].filter(a => this.bal.get(a) !== 0n || picked(a));
-    let from = Math.max(1, this.last - (this.c.bt < 1 ? 12 : 2)); // quét chồng một chút để không sót
+    let from = Math.max(1, Math.min(this.last, this.start || 0), this.last - Math.max(2, Math.ceil(30 / this.c.bt))); // quét chồng 30 giây: RPC công cộng gồm nhiều máy, máy chậm trả về rỗng mà không báo lỗi
     while (addrs.length && from <= to) {
       const end = Math.min(to, from + ep.range - 1);
       try {
-        const logs = await this.logs(ep, from, end, addrs);
+        const logs = await this.logs(ep, from, end, addrs); if (ep.range < 100 && ++ep.good >= 60) { ep.good = 0; ep.range = Math.min(100, ep.range * 2); }
         for (const l of logs) {
           if (l.topics?.length !== 3 || !l.data || l.data === '0x' || skipLog(this.c, lc(l.address))) continue;
           const v = BigInt(l.data.slice(0, 66)); if (!v) continue;
@@ -503,7 +548,7 @@ export class Scanner {
         from = end + 1;
       } catch (e) {
         if (ep.tp > 100 && (e.status === 413 || (e.rpc && /topic|param|payload|body|request size|too many addr/i.test(e.message)))) { ep.tp = Math.floor(ep.tp / 2); ep.until = 0; continue; }
-        if (e.rpc && /range|limit|too (many|large)|exceed|more than|block/i.test(e.message) && ep.range > 5 && end > from) { ep.range = Math.max(5, Math.floor(Math.min(ep.range, end - from + 1) / 2)); continue; }
+        if (e.rpc && !/rate|per (second|minute)|capacity|throttl|too many requests/i.test(e.message) && /range|limit|too (many|large)|exceed|more than|block/i.test(e.message) && ep.range > 5 && end > from) { ep.good = 0; ep.range = Math.max(5, Math.floor(Math.min(ep.range, end - from + 1) / 2)); continue; }
         ep.bad++; ep.until = now() + Math.min(600000, 15000 * 2 ** Math.min(ep.bad, 6)); throw e; // vòng sau sẽ tự đổi sang RPC khác, từ đúng block đang dở
       }
     }
@@ -541,9 +586,26 @@ export class Scanner {
     const ch = [];
     for (const [a, v] of cur) { const o = prev.get(a); if (o === undefined) continue; const u = Math.abs(Number(v - o)) / 1e18 * px; if (u >= minAll(a, this.ck)) ch.push({ a, o, v, u }); }
     ch.sort((x, y) => y.u - x.u);
-    for (const x of ch.slice(0, 40)) try { await this.locate(ep, x, prevB, block); } catch (e) { log(this.ck, 'dò giao dịch coin gốc:', e.message); }
+    for (const x of ch.slice(0, 40)) await this.find(ep, x, prevB, block);
   }
-  async locate(ep, x, lo, hi) {
+  async find(ep, x, lo, hi, n = 0) {
+    try { await this.locate(ep, x, lo, hi, n); } catch (e) {
+      if (n >= RETRY.length) { this.lost++; return log(this.ck, 'dò giao dịch coin gốc:', e.message); }
+      this.later(n, async () => this.find((await this.rpc.pick())?.ep || ep, x, lo, hi, n + 1));
+    }
+  }
+  later(n, fn) { this.wait++; setTimeout(() => { this.wait--; fn().catch(e => log(this.ck, 'thử lại:', e.message)); }, RETRY[n]).unref(); }
+  // Ví tự thêm và founder: xem số dư coin gốc dày hơn hẳn các ví khác
+  async fast() {
+    const a = [...walletsOn(this.ck)].filter(picked), ep = this.ep; if (!a.length || !ep || this.c.noNat || ep.until > now()) return a.length;
+    const px = await nativePrice(this.ck), block = Number(await this.rpc.raw(ep, 'eth_blockNumber', [])) - 1; if (!px || block <= (this.fb || 0)) return a.length;
+    const cur = new Map(); for (let i = 0; i < a.length; i += 1000) { const l = a.slice(i, i + 1000), v = await this.balAt(ep, l, block); l.forEach((x, k) => cur.set(x, v[k])); }
+    const prev = this.fbal || new Map(), lo = this.fb; this.fbal = cur; this.fb = block;
+    for (const [x, v] of cur) { const o = prev.get(x); if (o === undefined || o === v) continue; const u = Math.abs(Number(v - o)) / 1e18 * px; if (u >= minAll(x, this.ck)) await this.find(ep, { a: x, o, v, u }, lo, block); }
+    return a.length;
+  }
+  async fastLoop() { for (;;) { let n = 0; try { n = await this.fast(); } catch (e) { this.fbal = null; } await sleep(5000 * net.f * Math.max(1, n / 200)); } }
+  async locate(ep, x, lo, hi, n = 0) {
     let base = x.o;
     for (let round = 0; round < 3 && lo < hi; round++) {
       let l = lo, h = hi;
@@ -553,7 +615,7 @@ export class Scanner {
       if (big) {
         const blk = await this.rpc.call('eth_getBlockByNumber', [hex(h), true], ep);
         const t = (blk?.transactions || []).filter(t => lc(t.from) === x.a || (lc(t.to) === x.a && BigInt(t.value) > 0n));
-        if (t.length) for (const q of t.slice(0, 5)) await this.tx(x.a, q.hash, ep);
+        if (t.length) for (const q of t.slice(0, 5)) await this.tx(x.a, q.hash, ep, n);
         else await this.internal(x.a, h, at - base);
         return;
       }
@@ -572,18 +634,24 @@ export class Scanner {
     const q = [[T_TRANSFER, t], [T_TRANSFER, null, t], [T_1155, null, t], [T_1155, null, null, t]];
     try { const r = await Promise.all(q.map(topics => this.rpc.call('eth_getLogs', [{ ...b, topics }]))); return r.some(l => (l || []).some(x => x.topics.length === 4)); } catch { return false; }
   }
-  async handle(jobs, ep) {
+  async handle(jobs, ep, n = 0, live = false) {
     if (!jobs.length) return;
     const px = await getPrices(this.ck, jobs.flatMap(j => j.l.map(x => x[0])));
     // Lọc rác trước: chỉ xét giao dịch có ít nhất một token có giá thật và đủ lớn
     const good = [];
     for (const j of jobs) {
-      if (!W.has(j.a)) continue; let best = 0;
+      if (!W.has(j.a) || this.seen.has(j.h + j.a)) continue; let best = 0;
       for (const [t, v] of j.l) { const p = px[t]; if (p?.p) best = Math.max(best, await this.val(t, v, p)); }
-      if (best >= minAll(j.a, this.ck) * 0.5) good.push({ ...j, best }); else this.seen.set(j.h + j.a, 1);
+      if (best >= minAll(j.a, this.ck) * 0.5) good.push({ ...j, best }); else if (n < 3 && j.l.some(x => !px[x[0]])) this.again(j, n); else if (!live) this.seen.set(j.h + j.a, 1); // nguồn giá đang lỗi -> chưa được coi là rác
     }
     good.sort((a, b) => b.best - a.best);
-    for (let i = 0; i < Math.min(good.length, 400); i += 4) await Promise.all(good.slice(i, i + 4).map(j => this.tx(j.a, j.h, ep).catch(e => log(this.ck, 'tx', j.h.slice(0, 10), e.message))));
+    for (let i = 0; i < Math.min(good.length, 400); i += 4) await Promise.all(good.slice(i, i + 4).map(j => this.tx(j.a, j.h, ep, n).catch(() => this.again(j, n))));
+  }
+  // RPC chưa có biên nhận, nguồn giá lỗi...: thử lại 6 lần trong khoảng 2 phút chứ không bỏ luôn
+  again(j, n) {
+    const k = j.h + j.a; if (this.seen.has(k)) return; const q = this.redo ||= new Set(); if (n === 0 && q.has(k)) return;
+    if (n >= RETRY.length || q.size > 500) { q.delete(k); this.lost++; log(this.ck, 'bỏ lỡ giao dịch', j.h.slice(0, 12)); return; }
+    q.add(k); this.later(n, async () => { if (this.seen.has(k)) return q.delete(k); await this.handle([j], this.ep, n + 1); if (this.seen.has(k) || !W.has(j.a)) q.delete(k); });
   }
   async dec(t, p) {
     if (p.dec !== undefined && p.dec !== null) return p.dec;
@@ -591,14 +659,25 @@ export class Scanner {
     const r = await this.rpc.call('eth_call', [{ to: t, data: '0x313ce567' }, 'latest']); const d = r && r !== '0x' ? Number(BigInt(r.slice(0, 66))) : 18;
     meta.set(k, d); return p.dec = d;
   }
-  async val(t, v, p) { try { const u = Number(v) / 10 ** await this.dec(t, p) * p.p; return u > p.liq * 3 ? 0 : u; } catch { return 0; } }
+  async val(t, v, p) {
+    try {
+      const u = Number(v) / 10 ** await this.dec(t, p) * p.p; if (!(u > p.liq * 3)) return u;
+      // Số tiền lớn hơn hẳn thanh khoản: có thể là coin rác, cũng có thể là USDT... mà nguồn giá chỉ thấy một pool nhỏ -> hỏi nguồn thứ hai
+      if (p.real === undefined) { await llamaLim(); const id = `${this.c.ll}:${t}`, x = (await http('https://coins.llama.fi/prices/current/' + id)).coins?.[id]; p.real = !!(x?.price > 0 && (x.confidence ?? 0) >= 0.9 && Math.abs(x.price / p.p - 1) < 0.2); }
+      return p.real ? u : 0;
+    } catch { return 0; }
+  }
   // Đọc trọn một giao dịch: ví này mất gì, được gì -> xếp loại
-  async tx(a, h, ep) {
+  async tx(a, h, ep, n = 0) {
     const k = h + a; if (this.seen.has(k)) return; this.seen.set(k, 1);
     if (!W.has(a)) return;
-    let tx, rc;
-    try { [tx, rc] = await Promise.all([this.rpc.call('eth_getTransactionByHash', [h], ep), this.rpc.call('eth_getTransactionReceipt', [h], ep)]); } catch (e) { this.seen.delete(k); throw e; }
-    if (!tx || !rc) { this.seen.delete(k); return; }
+    let d; try { d = await this.read(a, h, ep, n); } catch (e) { this.seen.delete(k); throw e; } // chưa đọc được thì chưa coi là đã xử lý
+    if (d) await Promise.all(watchers(a, this.ck, w => d.value >= minFor(w, 'evm') && Promise.resolve(this.report(w, d.tx, d.ins, d.outs, d.value, d.nft, d.own, h)).catch(e => log('Soạn tin:', e.message))));
+  }
+  async read(a, h, ep, n) {
+    const lim = minAll(a, this.ck);
+    const [tx, rc] = await Promise.all([this.rpc.call('eth_getTransactionByHash', [h], ep), this.rpc.call('eth_getTransactionReceipt', [h], ep)]);
+    if (!tx || !rc) throw new Error('chưa có biên nhận');
     if (rc.status === '0x0') return;
     const own = lc(tx.from) === a, flow = new Map(); let nft = false, nftMove = false;
     const lp = (rc.logs || []).some(l => T_LP.has(l.topics?.[0]));
@@ -617,7 +696,7 @@ export class Scanner {
       const v = BigInt(l.data.slice(0, 66)); o.d += l.topics[0] === T_WRAP ? v : -v; o.peer[t] = v; flow.set(t, o);
     }
     const natPx = await nativePrice(this.ck); let nd = this.c.noNat ? 0 : await this.nativeDelta(a, tx, rc, own, ep);
-    const px = await getPrices(this.ck, [...flow.keys()]), ins = [], outs = [];
+    const px = await getPrices(this.ck, [...flow.keys()]), ins = [], outs = []; if (n < 3 && (!natPx && Math.abs(nd) > 1e-6 || [...flow.keys()].some(t => !px[t]))) throw new Error('nguồn giá đang lỗi');
     if (this.c.dual && nd) for (const [t, o] of flow) { // USDT0 vừa là coin gốc vừa là token -> chỉ tính một lần
       const q = px[t]; if (!q?.p || !/USD/i.test(q.sym)) continue; const amt = Number(o.d) / 10 ** await this.dec(t, q);
       if (Math.abs(amt - nd) <= Math.max(1, Math.abs(nd) * 0.01)) { nd = 0; break; }
@@ -634,9 +713,9 @@ export class Scanner {
     const sum = l => l.reduce((s, x) => s + x.usd, 0), so = sum(outs), si = sum(ins);
     if (!ins.length && !outs.length) return;
     let value = Math.max(so, si); if (so && si && Math.max(so, si) > 5 * Math.min(so, si)) value = Math.min(so, si); // giá lệch vô lý -> lấy bên nhỏ
-    if (value < minAll(a, this.ck)) return;
+    if (value < lim) return;
     if (this.ck === 'arb' && !(ins.length && outs.length)) { const l = outs.length ? outs : ins; if ([...l].sort((x, y) => y.usd - x.usd)[0].peer === HL_BRIDGE) { hlAct.set(a, { t: now(), on: true }); if (hlDup(a, !!outs.length, value)) return; } }
-    await Promise.all(watchers(a, this.ck, w => value >= minFor(w, 'evm') && this.report(w, tx, ins, outs, value, nft, own, h)));
+    return { tx, ins, outs, value, nft, own };
   }
   async nativeDelta(a, tx, rc, own, ep) {
     const val = Number(BigInt(tx.value || 0)) / 1e18;
@@ -787,9 +866,9 @@ export function rankDex() {
   S.lists.dex = r.slice(0, 1000).map((x, i) => ({ a: x.a, label: `DEX Smart #${i + 1}`, info: `lãi ${usd(x.pnl)}, thắng ${x.win}/${x.n} kèo` }));
 }
 export async function refreshDex() {
-  let pools = 0;
+  let pools = 0, asked = 0; if (!users().length) return;
   for (const ck in CHAINS) {
-    const c = CHAINS[ck]; if (!c.gt || !chainUsed(ck)) continue;
+    const c = CHAINS[ck]; if (!c.gt || !chainUsed(ck)) continue; asked++;
     let d; try { d = (await GT(`networks/${c.gt}/trending_pools?page=1`)).data || []; } catch (e) { log('geckoterminal', ck, e.message); continue; }
     const pick = d.filter(p => +p.attributes.reserve_in_usd > 50000 && +p.attributes.volume_usd?.h24 > 100000 && +p.attributes.price_change_percentage?.h24 > 20).slice(0, 6);
     for (const p of pick) try {
@@ -801,7 +880,7 @@ export async function refreshDex() {
   // Giữ file gọn: tối đa 20.000 ví ứng viên
   const ks = Object.keys(S.dexPnl);
   if (ks.length > 20000) { const best = a => Math.max(...Object.values(S.dexPnl[a]).map(v => v[0])); const keep = new Set(ks.map(a => [a, best(a)]).sort((x, y) => y[1] - x[1]).slice(0, 15000).map(x => x[0])); for (const a of ks) if (!keep.has(a)) delete S.dexPnl[a]; }
-  rankDex(); S.ts.dex = now(); rebuild(); save(); log('DEX: xét', pools, 'pool, ứng viên', Object.keys(S.dexPnl).length, ', đạt chuẩn', S.lists.dex.length);
+  if (!asked) return; rankDex(); S.ts.dex = now(); rebuild(); save(); log('DEX: xét', pools, 'pool, ứng viên', Object.keys(S.dexPnl).length, ', đạt chuẩn', S.lists.dex.length);
 }
 
 // ------------------------------------------ danh sách 3: ví dự án top CMC ---
@@ -1027,7 +1106,7 @@ export function menu(p = 'main') {
   if (p === 'st') {
     const ago = t => t ? `${Math.round((now() - t) / 60000)} phút trước` : 'chưa có';
     const done = S.coins.slice(0, me().n.proj).filter(c => S.coinWallets[c.key]).length, tot = Math.min(me().n.proj, S.coins.length);
-    return { t: `<b>🩺 TÌNH TRẠNG</b>\n\nHyperliquid: ${HL.up ? `🟢 nghe ${HL.subs} thị trường` : '🔴 đang nối lại'}${HL.err ? ` (${esc(HL.err)})` : ''}\nTop Hyperliquid: cập nhật ${ago(S.ts.hl)}\nSmart money DEX: cập nhật ${ago(S.ts.dex)}, ${Object.keys(S.dexPnl).length} ví đang chấm điểm\nDự án: đã dò ${done}/${tot} coin có contract EVM (${esc(S.coinSrc || '...')})\nTin đang chờ gửi: ${rt().q.length}\nBăng thông: khoảng ${Math.round(netMonth())} GB/tháng (giữ dưới ${NET_GB})${net.f > 1.05 ? `, đang giãn nhịp ${net.f.toFixed(1)} lần` : ''}\n\n${Object.keys(CHAINS).map(k => { const s = scanners[k]; if (me().chainsOff.includes(k)) return `⬜ ${CHAINS[k].name}: tắt`; const ok = s?.okAt && now() - s.okAt < 180000; return `${ok ? s.natErr ? '🟡' : '🟢' : '🔴'} ${CHAINS[k].name}${ok ? (s.natErr ? ': chưa đọc được coin gốc' : s.took > 60000 ? `: ${Math.round(s.took / 1000)}s/vòng` : '') : ': ' + esc(redact(s?.err || '').slice(0, 60))}${s?.skipped ? ` (bỏ lỡ ${s.skipped} block)` : ''}`; }).join('\n')}`, k: [[b('🔄 Xem lại', 'p:st')], back] };
+    return { t: `<b>🩺 TÌNH TRẠNG</b>\n\nHyperliquid: ${HL.up ? `🟢 nghe ${HL.subs} thị trường` : '🔴 đang nối lại'}${HL.err ? ` (${esc(HL.err)})` : ''}\nTop Hyperliquid: cập nhật ${ago(S.ts.hl)}\nSmart money DEX: cập nhật ${ago(S.ts.dex)}, ${Object.keys(S.dexPnl).length} ví đang chấm điểm\nDự án: đã dò ${done}/${tot} coin có contract EVM (${esc(S.coinSrc || '...')})\nTin đang chờ gửi: ${rt().q.length}\nBăng thông: khoảng ${Math.round(netMonth())} GB/tháng (giữ dưới ${NET_GB})${net.f > 1.05 ? `, đang giãn nhịp ${net.f.toFixed(1)} lần` : ''}\nBản 2.4.0. ⚡ = đang báo tức thì\n\n${Object.keys(CHAINS).map(k => { const s = scanners[k]; if (me().chainsOff.includes(k)) return `⬜ ${CHAINS[k].name}: tắt`; const ok = s?.okAt && now() - s.okAt < 180000; return `${ok ? s.natErr ? '🟡' : '🟢' : '🔴'} ${CHAINS[k].name}${ok ? (s.natErr ? ': chưa đọc được coin gốc' : s.took > 60000 ? `: ${Math.round(s.took / 1000)}s/vòng` : '') : ': ' + esc(redact(s?.err || '').slice(0, 60))}${ok && s.live?.up ? ' ⚡' : ''}${s?.lost ? ` (bỏ lỡ ${s.lost} giao dịch)` : ''}${s?.skipped ? ` (bỏ lỡ ${s.skipped} block)` : ''}`; }).join('\n')}`, k: [[b('🔄 Xem lại', 'p:st')], back] };
   }
 }
 // ------------------------------------------- danh sách ví + chỉnh từng ví ---
@@ -1310,7 +1389,7 @@ export async function main() {
   for (const s of ['SIGTERM', 'SIGINT']) process.on(s, () => { flush(); process.exit(0); });
   setInterval(flush, 10000); setInterval(netTick, 60000); setInterval(() => hlFlush().catch(e => log(e.message)), 3000);
   log('Bot khởi động:', users().length, 'người dùng,', W.size, 'ví');
-  for (const ck in CHAINS) (scanners[ck] ||= new Scanner(ck)).loop();
+  for (const ck in CHAINS) { const s = scanners[ck] ||= new Scanner(ck); s.loop(); if (LIVE[ck]) { (s.live = new Live(s)).loop(); s.fastLoop(); } }
   botLoop(); hlLoop(); ledgerLoop(); projectLoop();
   every('Top HL:', 'hl', 6 * 36e5, refreshHl); every('Smart DEX:', 'dex', 36e5, refreshDex);
 }
