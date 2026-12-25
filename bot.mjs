@@ -19,7 +19,7 @@ const OWNER_CODE = (ENV.OWNER_CODE || '').trim(); // mật khẩu nhận quyền
 const SHARED = ENV.SHARED_HOST === '1'; // chạy chung máy với trang arbitrage: nhường bớt lượt gọi API dùng chung IP
 const DATA_DIR = ENV.DATA_DIR || './data';
 const FILE = path.join(DATA_DIR, 'state.json');
-export const VERSION = '2.5.1';
+export const VERSION = '2.6.0';
 
 // ---------------------------------------------------------------- tiện ích ---
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -275,8 +275,20 @@ async function tg(method, body = {}, timeout = 30000) {
 }
 export const drain = () => users().flatMap(u => rt(u).q.splice(0).map(x => ({ ...x, uid: u.id })));
 let sending = false;
+// Tắt mọi thông báo khi vắng mặt: vẫn theo dõi bình thường, chỉ ghi lại 10 tin lớn nhất để báo gộp lúc chủ quay lại
+function missed(u, text, value) {
+  const w = u.away, v = Math.min(value, 1e15) || 0; w.n++; save(); if (w.top.length >= 10 && v <= w.top.at(-1).v) return;
+  const l = text.split('\n'), tx = /<a href="[^"]*\/(?:tx|block)\/[^"]*">/.exec(text)?.[0]; // chỉ giữ hai dòng đầu và link giao dịch
+  w.top.push({ v, t: now(), s: l.slice(0, 2).join('\n') + (tx ? `\n${tx}Tx hash</a>` : '') }); w.top.sort((a, b) => b.v - a.v); w.top.length = Math.min(10, w.top.length);
+}
+export function goAway() { const u = me(), r = rt(); if (u.away) return; u.away = { t: now(), n: 0, top: [] }; for (const x of r.q.splice(0)) missed(u, x.text, x.value); r.dropped = 0; save(); }
+export function comeBack() { // trả về bản tóm tắt những gì đã xảy ra lúc vắng
+  const w = me().away; if (!w) return null; me().away = null; save(); const m = Math.max(1, Math.round((now() - w.t) / 60000)), dur = m < 60 ? `${m} phút` : `${Math.floor(m / 60)} giờ ${m % 60} phút`;
+  const k = [[{ text: '📋 Mở menu', callback_data: 'p:main' }]]; if (!w.n) return { t: `🔔 <b>Đã bật lại thông báo.</b>\n\nTrong ${dur} bạn vắng mặt không có tin nào.`, k };
+  return { t: `🔔 <b>Đã bật lại thông báo.</b>\n\nTrong ${dur} bạn vắng mặt có <b>${w.n}</b> tin.${w.n > w.top.length ? ` ${w.top.length} tin lớn nhất:` : ''}\n\n${[...w.top].sort((a, b) => a.t - b.t).map(x => `🕐 ${clock(x.t).slice(0, 5)}\n${x.s}`).join('\n\n')}`, k };
+}
 export function alert(text, value = 0, addr = null, bare = false) { // gửi cho người đang xét; bare: không kèm nút
-  const u = me(), r = rt(); if (u.paused || (addr && isMuted(addr))) return;
+  const u = me(), r = rt(); if (u.paused || (addr && isMuted(addr))) return; if (u.away) return missed(u, text, value);
   const fav = addr && cfg(addr).fav; r.q.push({ text: fav ? '⭐ ' + text : text, value: fav ? Infinity : value, addr, bare });
   if (r.q.length > 80) { r.q.sort((a, b) => b.value - a.value); r.dropped += r.q.length - 60; r.q.length = 60; }
   if (sending && !r.busy) { r.busy = true; sender(u, r).catch(e => log('Gửi tin:', e.message)).finally(() => { r.busy = false; }); }
@@ -1122,8 +1134,8 @@ export const setBotName = n => { botName = n; };
 export function menu(p = 'main') {
   const b = (text, d) => ({ text, callback_data: d }), back = [b('⬅️ Quay lại', 'p:main')];
   const chunk = (l, n) => l.reduce((r, x, i) => (i % n ? r[r.length - 1].push(x) : r.push([x]), r), []);
-  if (p === 'main') return { t: `<b>🛰 BOT THEO DÕI VÍ</b> ${me().paused ? '⏸ ĐANG TẠM DỪNG' : '🟢 đang chạy'}\n\nĐang theo dõi <b>${ww().size}</b> ví:\n${Object.keys(GRN).map(g => `${GRN[g]}: ${me().groups[g] ? cnt(g) : 'tắt'}`).join('\n')}\n\nĐã báo ${me().sent} tin. Gửi tin về: ${me().chat ? esc(me().chat) : 'chat này'}`,
-    k: [[b('🎚 Số lượng ví', 'p:n'), b('💰 Mức tiền báo', 'p:min')], [b('🔔 Loại tin', 'p:ev'), b('⛓ Mạng', 'p:ch')], [b('👛 Danh sách ví', 'lv:my:0'), b('🩺 Tình trạng', 'p:st')], ...(isOwner() ? [[b(`👥 Người dùng (${users().length})`, 'us')]] : []), [b(me().paused ? '▶️ Chạy lại' : '⏸ Tạm dừng', 'pause')]] };
+  if (p === 'main') return { t: `<b>🛰 BOT THEO DÕI VÍ</b> ${me().paused ? '⏸ ĐANG TẠM DỪNG' : me().away ? `🔕 ĐANG TẮT THÔNG BÁO\nTắt từ ${clock(me().away.t).slice(0, 5)}, đã giữ lại ${me().away.n} tin` : '🟢 đang chạy'}\n\nĐang theo dõi <b>${ww().size}</b> ví:\n${Object.keys(GRN).map(g => `${GRN[g]}: ${me().groups[g] ? cnt(g) : 'tắt'}`).join('\n')}\n\nĐã báo ${me().sent} tin. Gửi tin về: ${me().chat ? esc(me().chat) : 'chat này'}`,
+    k: [[me().away ? b('🔔 Tôi online rồi, bật lại thông báo', 'aw:0') : b('🔕 Tắt tất cả thông báo', 'aw:1')], [b('🎚 Số lượng ví', 'p:n'), b('💰 Mức tiền báo', 'p:min')], [b('🔔 Loại tin', 'p:ev'), b('⛓ Mạng', 'p:ch')], [b('👛 Danh sách ví', 'lv:my:0'), b('🩺 Tình trạng', 'p:st')], ...(isOwner() ? [[b(`👥 Người dùng (${users().length})`, 'us')]] : []), [b(me().paused ? '▶️ Theo dõi lại' : '⏸ Ngừng theo dõi hẳn', 'pause')]] };
   if (p === 'n') return { t: `<b>👛 SỐ LƯỢNG VÍ</b>\n\n${GRN.hl}: <b>${me().n.hl}</b> ví, xếp theo lãi ${{ day: '24h', week: '7 ngày', month: '30 ngày', allTime: 'tất cả' }[me().hlWin]}\n${GRN.dex}: tối đa <b>${me().n.dex}</b> ví (hiện có ${S.lists.dex.length} ví đạt chuẩn)\n${GRN.proj}: <b>${me().n.proj}</b> coin, mỗi coin ${me().perCoin} ví\n\nMuốn số lẻ thì nhắn, ví dụ:\n<code>/soluong hl 150</code>\n<code>/soluong dex 80</code>\n<code>/soluong duan 750</code>\n<code>/soluong moicoin 2</code>`,
     k: [...['hl', 'dex', 'proj'].flatMap(g => [[b(`${on(me().groups[g])} ${GRN[g]}`, 'g:' + g)], NS[g].map(n => b((me().n[g] === n ? '• ' : '') + n, `n:${g}:${n}`))]), [b(`${on(me().groups.founder)} ${GRN.founder}`, 'g:founder'), b(`${on(me().hideMM)} Bỏ bot tạo lập`, 'mm')], [['day', '24h'], ['week', '7d'], ['month', '30d'], ['allTime', 'Tất cả']].map(([w, t]) => b((me().hlWin === w ? '• ' : '') + 'HL ' + t, 'hw:' + w)), back] };
   if (p === 'min') return { t: `<b>💰 CHỈ BÁO KHI GIAO DỊCH TỪ</b>\n\n${Object.keys(MIN).map(m => `${MIN[m]}: <b>${usd(me().min[m])}</b>`).join('\n')}\n\nMuốn số khác thì nhắn, ví dụ:\n<code>/min hl 250000</code>\n<code>/min smart 5000</code>\n<code>/min duan 100000</code>\n<code>/min vitoi 500</code>`,
@@ -1244,6 +1256,8 @@ export async function command(text, msg) {
   rt().pending = null;
   if (c === '/start' && /^w_0x[0-9a-f]{40}$/i.test(a[0] || '')) { const k = lc(a[0].slice(2)); return ww().has(k) ? walletPage(k) : 'Ví này không có trong danh sách của bạn.'; }
   if (c === '/start' || c === '/menu') return menu();
+  if (c === '/tat') { goAway(); return menu(); }
+  if (c === '/bat') return comeBack() || menu();
   if (c === '/tinhtrang' || c === '/status') return menu('st');
   if (c === '/them') return /0x/i.test(text) ? importText(text.replace(/^\S+\s*/, '')) : ADD_HELP();
   if (c === '/xoa') { const k = lc(a[0]); if (!isAddr(k)) return 'Gõ như sau: <code>/xoa 0x...</code>'; dropWallet(k); return done('🗑 Đã bỏ ví ' + short(k)); }
@@ -1282,6 +1296,7 @@ export function press(d) { // trả về [trang cần vẽ lại, thông báo nh
   const [c, x, y] = d.split(':'); let r = [null, ''];
   if (c === 'p') { rt().pending = null; return [x, '']; }
   const wr = pressWallet(c, x, y) || pressUsers(c, x); if (wr) return wr;
+  if (c === 'aw') { if (x === '1') { goAway(); return ['main', 'Đã tắt mọi thông báo. Khi online lại thì bấm nút trên cùng.']; } const g = comeBack(); return g ? [g, 'Đã bật lại', true] : ['main', 'Thông báo đang bật']; }
   if (c === 'pause') { me().paused = !me().paused; r = ['main', me().paused ? 'Đã tạm dừng' : 'Đã chạy lại']; }
   if (c === 'g' && x in me().groups) { me().groups[x] = !me().groups[x]; r = ['n', '']; }
   if (c === 'n' && x in me().n) { me().n[x] = +y; r = ['n', 'Đã lưu']; }
@@ -1342,8 +1357,10 @@ export const looksSecret = t => { const x = t.trim(); if (/^(0x)?[0-9a-f]{64}$/i
 const prep = m => ({ text: m.t, parse_mode: 'HTML', link_preview_options: { is_disabled: true }, reply_markup: { inline_keyboard: m.k } });
 const say = (id, r) => tg('sendMessage', { chat_id: id, ...(typeof r === 'string' ? { text: r, parse_mode: 'HTML', link_preview_options: { is_disabled: true } } : prep(r)) });
 const HELLO = 'Mỗi người có danh sách ví và cài đặt riêng. Nhắn /menu để mở bảng điều khiển, hoặc dán địa chỉ ví vào đây để thêm.\n\nBot chỉ cần địa chỉ ví công khai. <b>Đừng bao giờ</b> gửi private key hay cụm từ khôi phục cho bất kỳ ai.';
+const hint = new Map();
 async function stranger(m) { // người chưa có quyền: chỉ xử lý mã chủ bot hoặc link mời, còn lại im lặng
-  if (!m?.text || m.chat.type !== 'private' || !m.text.startsWith('/start')) return;
+  if (!m?.text || m.chat.type !== 'private') return;
+  if (!m.text.startsWith('/start')) { if (!S.admin && (hint.get(m.from.id) || 0) < 3 && hint.size < 50) { hint.set(m.from.id, (hint.get(m.from.id) || 0) + 1); await say(m.from.id, '🔒 Bot mới cài, chưa có chủ. Nếu là bạn cài: mở trang cài đặt, sao chép câu nhắn ở bước 3 rồi gửi vào đây.'); } return; }
   const id = m.from.id, code = m.text.trim().split(/\s+/)[1] || '', name = m.from.first_name || m.from.username;
   if (!S.admin) {
     const c = claim(id, m.text);
@@ -1426,7 +1443,7 @@ export function dispatch(u) {
 }
 async function botLoop() {
   let off = 0; if (!S.admin && OWNER_CODE.length < 8) log('CHƯA ĐẶT OWNER_CODE: chưa ai nhận quyền chủ bot được');
-  const CMD = [['menu', 'Bảng điều khiển'], ['vi', 'Danh sách ví, chỉnh từng ví'], ['them', 'Thêm một hoặc nhiều ví'], ['tim', 'Tìm ví: /tim tên'], ['xuat', 'Tải danh sách ví về'], ['soluong', 'Chỉnh số lượng ví'], ['min', 'Chỉnh mức tiền báo'], ['kenh', 'Gửi tin vào kênh/nhóm'], ['tinhtrang', 'Kiểm tra bot']];
+  const CMD = [['menu', 'Bảng điều khiển'], ['tat', 'Tắt tất cả thông báo'], ['bat', 'Online lại, bật thông báo'], ['vi', 'Danh sách ví, chỉnh từng ví'], ['them', 'Thêm một hoặc nhiều ví'], ['tim', 'Tìm ví: /tim tên'], ['xuat', 'Tải danh sách ví về'], ['soluong', 'Chỉnh số lượng ví'], ['min', 'Chỉnh mức tiền báo'], ['kenh', 'Gửi tin vào kênh/nhóm'], ['tinhtrang', 'Kiểm tra bot']];
   for (;;) {
     if (!botName) try { await tg('deleteWebhook'); botName = (await tg('getMe')).username; try { fs.writeFileSync(path.join(DATA_DIR, 'song'), VERSION, { mode: 0o600 }); } catch {} await tg('setMyCommands', { commands: CMD.map(([command, description]) => ({ command, description })) }); } catch (e) { log('Telegram:', e.message); }
     let ups; try { ups = await tg('getUpdates', { offset: off, timeout: 25, allowed_updates: ['message', 'callback_query', 'my_chat_member'] }, 40000); } catch (e) { log('Telegram:', e.message); await sleep(e.code === 409 ? 15000 : 5000); continue; }

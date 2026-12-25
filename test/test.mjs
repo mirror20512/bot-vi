@@ -233,4 +233,12 @@ console.log('RPC calls',rpcCalls,'\nTẤT CẢ ĐẠT')
   // số dư cũ đã bị máy chủ xoá: vẫn phải báo theo số dư
   setBal(Q,head+1,900); const g=globalThis.fetch, lo=head; head+=30; globalThis.fetch=async(u,q={})=>{const z=q.body&&!String(u).includes('telegram')?JSON.parse(q.body):{}; if(z.method==='eth_call'&&Number(z.params[1])<head-3)return J({error:{code:-32000,message:'missing trie node'}}); return g(u,q);};
   await b.fast(); await new Promise(r=>setTimeout(r,16000)); const o=mine(); assert.equal(o.length,1); assert.match(o[0],/Đã gửi: 100\.00 BNB .*theo số dư ví/); globalThis.fetch=of; console.log('2.5.1 ĐẠT'); }
+// --- 2.6: tắt tất cả thông báo khi vắng mặt
+{ const u=M.als.getStore(); u.paused=false; M.drain(); assert.equal(M.menu().k[0][0].callback_data,'aw:1'); const W1=Object.keys(u.manual)[0]; assert(W1); u.cfg[W1]={...(u.cfg[W1]||{}),fav:true};
+  M.alert('đang chờ gửi',5); let p=M.press('aw:1'); assert.equal(p[0],'main'); assert.equal(M.drain().length,0,'tin đang chờ cũng không được gửi nữa'); assert.match(M.menu().t,/ĐANG TẮT THÔNG BÁO/); assert.equal(M.menu().k[0][0].callback_data,'aw:0');
+  for(let i=1;i<=30;i++)M.alert('<b><a href="https://x/address/1">VÍ '+i+'</a></b> · BNB\nĐã gửi: '+i+' USDT\n\nGiá: 1\n<a href="https://bscscan.com/tx/0x'+i+'">Tx hash</a>',i); M.alert('⭐ ưa thích\nVÍ RUỘT',1,W1); assert.equal(M.drain().length,0,'ví ưa thích cũng phải im');
+  M.press('aw:1'); assert.equal(u.away.n,32,'bấm lại không mất tin đã giữ'); const u2=JSON.parse(JSON.stringify(u.away)); assert.equal(u2.top.length,10); assert(u2.top.every(x=>Number.isFinite(x.v)));
+  p=M.press('aw:0'); assert.equal(p[2],true); assert.match(p[0].t,/có <b>32<\/b> tin/); assert(p[0].t.includes('VÍ 30')&&!p[0].t.includes('VÍ 5<')&&p[0].t.includes('/tx/0x30')); assert(strip(p[0].t).length<4096); assert.equal((p[0].t.match(/<a /g)||[]).length,(p[0].t.match(/<\/a>/g)||[]).length);
+  M.alert('tin mới',5); assert.equal(M.drain().length,1,'bật lại thì báo bình thường'); await M.command('/tat',{}); M.alert('x',1); assert.equal(M.drain().length,0); assert.match((await M.command('/bat',{})).t,/có <b>1<\/b> tin/); await M.command('/tat',{}); assert.match((await M.command('/bat',{})).t,/không có tin nào/); assert.equal(M.press('aw:0')[0],'main');
+  const v=M.newUser(77,'Khách'); await M.command('/tat',{}); M.als.run(v,()=>M.alert('cho khách',1)); assert.equal(M.drain().length,1,'mỗi người một công tắc'); await M.command('/bat',{}); M.removeUser(77); console.log('2.6 ĐẠT'); }
 process.exit(0);
