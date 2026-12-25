@@ -12,7 +12,7 @@ globalThis.fetch=async(u,o={})=>{u=String(u);const b=typeof o.body==='string'?JS
  if(u.includes('hyperliquid.xyz/info')){if(b.type==='metaAndAssetCtxs')return J([{universe:[{name:'BTC'}]},[{dayNtlVlm:'1'}]]);if(b.type==='spotMetaAndAssetCtxs')return J([{tokens:[{index:0,name:'USDC'},{index:1,name:'HYPE'}],universe:[{name:'@1',tokens:[1,0]}]},[{coin:'@1',dayNtlVlm:'2'}]]);if(b.type==='perpDexs')return J([null]);if(b.type==='allMids')return J({HYPE:'40'});return J([]);}
  return new Response('no',{status:503});};
 globalThis.WebSocket=class{constructor(){setTimeout(()=>{this.onopen();let i=0;this.t=setInterval(()=>++i>8&&i<13&&this.onmessage({data:JSON.stringify({channel:'trades',data:[{coin:'@1',px:'40',sz:'10000',time:Date.now(),tid:i,users:['0x0',A]}]})}),1000);},100);}send(){}close(){clearInterval(this.t);this.onclose?.();}};
-const M=await import('../bot.mjs'); await M.main(); await M.sleep(42000);
+const M=await import('../bot.mjs'); M.S.hlOff=false; await M.main(); await M.sleep(42000);
 const t=sent.filter(x=>x[0]==='sendMessage').map(x=>[x[1].chat_id,x[1].text.replace(/<[^>]+>/g,'')]), to=id=>t.filter(x=>x[0]===id).map(x=>x[1]).join('\n---\n');
 for(const x of t)console.log(x[0],x[1].slice(0,70).replace(/\n/g,' | '));
 assert.equal(M.S.admin,7); assert.deepEqual(Object.keys(M.S.users),['7','9']); assert.equal(M.S.users[7].paused,false); assert.equal(M.S.users[9].paused,false);

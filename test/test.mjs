@@ -50,7 +50,7 @@ globalThis.fetch=async(u,o={})=>{
   throw new Error('mock thiếu '+u);
 };
 process.env.TELEGRAM_TOKEN='x'; process.env.OWNER_CODE='MaBiMat99'; process.env.DATA_DIR='/tmp/wb-test';
-const M=await import('../bot.mjs'); const G=M.S; G.admin=1; const S=M.newUser(1,'Chủ'); M.als.enterWith(S); const NOFX={cluster:false,safe:false,follow:false,daily:false,kr:false}; S.fx={...NOFX};
+const M=await import('../bot.mjs'); const G=M.S; G.admin=1; assert.equal(G.hlOff,true,'mặc định tắt'); G.hlOff=false; const S=M.newUser(1,'Chủ'); M.als.enterWith(S); const NOFX={cluster:false,safe:false,follow:false,daily:false,kr:false}; S.fx={...NOFX};
 const msgs=[]; const strip=s=>s.replace(/<[^>]+>/g,'');
 // gom tin bằng cách bật vòng gửi thật
 // --- 1. lệnh menu
@@ -301,4 +301,9 @@ console.log('RPC calls',rpcCalls,'\nTẤT CẢ ĐẠT')
   // Hyperliquid: cụm mở long
   M.drain(); for(let i=0;i<4;i++)M.cluster({a:ad('8'+i),label:'HL '+i,g:['hl']},{key:'hlLONGkPEPE',ck:'hl',coin:'kPEPE',sym:'kPEPE',usd:2e5,h:'',hl:'LONG'}); o=await pull(); assert.equal(o.length,1); assert.match(o[0].t,/4 VÍ CÙNG MỞ LONG kPEPE · Hyperliquid/); for(let i=0;i<6;i++)M.cluster({a:ad('8'+i),label:'HL '+i,g:['hl']},{key:'hlLONGBTC',ck:'hl',coin:'BTC',sym:'BTC',usd:2e5,h:'',hl:'LONG'}); assert.equal((await pull()).length,0,'BTC đòi nhiều ví hơn');
   assert.equal(sc.lost,0); globalThis.fetch=of; console.log('3.0 ĐẠT'); }
+// --- 3.1: chủ bot tắt Hyperliquid cho mọi người
+{ const H1='0x'+'d1'.repeat(20), H2='0x'+'d2'.repeat(20); for(const w of ['day','week','month','allTime'])G.lists.hl[w]=[{a:H1,name:'',pnl:9e6,vol:1e7,roi:1,av:1e7}]; const o=G.users[1], v=M.newUser(88,'Khách'); for(const u of [o,v]){u.paused=false;u.away=null;u.chainsOff=[];u.groups.hl=true;M.als.run(u,()=>M.command('/them '+H2+' Cá riêng',{}));} M.rebuildAll(); M.drain();
+  assert(M.walletsOn('hl').has(H2)); const top=M.walletsOn('eth').has(H1); let r=M.als.run(v,()=>M.press('hx:0')); assert.match(r[1],/Chỉ chủ bot/); assert.equal(G.hlOff,false); assert(!M.als.run(v,()=>M.menu()).k.flat().some(b=>/^hx/.test(b.callback_data)));
+  M.als.run(o,()=>M.press('hx:0')); assert.equal(G.hlOff,true); assert(!M.walletsOn('hl').has(H1)&&!M.walletsOn('eth').has(H1),'ví top tắt với mọi người'); assert(M.walletsOn('hl').has(H2),'ví tự thêm vẫn báo trên Hyperliquid'); assert.match(M.als.run(v,()=>M.press('g:hl'))[1],/Chủ bot đang tắt/); assert(M.walletsOn('eth').has(H2),'ví tự thêm vẫn chạy trên mạng khác'); M.onTrade({coin:'BTC',side:'B',px:'100000',sz:'100',time:Date.now(),hash:'0x'+'1'.repeat(64),users:[H1,'0x'+'d3'.repeat(20)]}); await M.hlFlush(); assert.equal(M.drain().length,0); for(const u of [o,v]){const m=M.als.run(u,()=>M.menu());assert.match(m.t,/Top Hyperliquid: tắt cho cả bot/);assert.match(M.als.run(u,()=>M.menu('st')).t,/Top Hyperliquid: ⬜ tắt cho cả bot/);}
+  assert.equal(M.als.run(o,()=>M.menu()).k.flat().find(b=>/^hx/.test(b.callback_data)).callback_data,'hx:1'); M.als.run(o,()=>M.press('hx:1')); assert(M.walletsOn('hl').has(H1)); assert.equal(M.walletsOn('eth').has(H1),top,'bật lại thì danh sách cũ quay về'); M.removeUser(88); console.log('3.1 ĐẠT'); }
 process.exit(0);
