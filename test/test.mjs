@@ -67,7 +67,7 @@ const sc=new M.Scanner('eth'); M.scanners.eth=sc;
 await sc.cycle();head=1010;await sc.cycle(); assert(sc.rpc.eps[0].lu>Date.now()&&!sc.rpc.eps[0].until,'publicnode từ chối tra log -> đổi RPC ngay trong vòng quét, vẫn dùng được cho việc khác');
 failFirst=true; const run=async()=>{for(let i=0;i<4;i++)try{await sc.cycle();return;}catch(e){sc.err=e.stack}throw new Error('không quét được: '+sc.err+JSON.stringify(sc.rpc.eps));};
 await run();
-const q=()=>M.drain().map(x=>strip(x.text)); const step=async(n=3)=>{head+=n;await run();return q();};
+const q=()=>M.drain().map(x=>strip(x.text)); const fin=async()=>(await M.sleep(200),Promise.all(M.drain().map(async x=>strip((await x.later)||x.text)))); const step=async(n=3)=>{head+=n;await run();return fin();};
 let r;
 tx(1,head+1,A,POOL,0,[tr(USDC,A,POOL,50000,6),tr(PEPE,POOL,A,5e9,18)]); r=await step(); assert.equal(r.length,1); assert.match(r[0],/Đã mua: 5\.00B PEPE \(~\$50\.0K\) bằng 50,000\.00 USDC/); assert.match(r[0],/\n\nGiá: \$0\.00001\nFDV: \$9\.74 M\nKL 24h: \$14,420\.00\nTx hash · Chart · Buy with Uniswap \/ Jumper$/); console.log(r[0]+'\n');
 tx(2,head+1,A,POOL,0,[tr(PEPE,A,POOL,5e9,18)]); setBal(A,head+1,1012.5); r=await step(); assert.equal(r.length,1); assert.match(r[0],/Đã bán: 5\.00B PEPE/); assert.match(r[0],/lấy 12\.50 ETH/); console.log(r[0]+'\n');
@@ -161,7 +161,7 @@ const keep={...G.users}; for(const k in G.users)delete G.users[k]; Object.assign
 
 // --- 9. thông số cuối tin
 G.sup={PEPE:420e12}; let ft=await M.hlCoinStats('kPEPE'); assert.equal(Math.round(ft.fdv/1e6),4200); G.sup=undefined;
-ft=await M.footer(()=>Promise.reject(new Error('x')),[['A','https://a.com/?x=1&y="']],''); assert.match(ft,/Giá: <b>chưa có dữ liệu/); assert.match(ft,/x=1&amp;y=&quot;/);
+ft=await M.footer(()=>Promise.reject(new Error('x')),0,[['A','https://a.com/?x=1&y="']],''); ft=(await ft[1])||ft[0]; assert.match(ft,/Giá: <b>chưa có dữ liệu/); assert.match(ft,/x=1&amp;y=&quot;/);
 assert.match((M.als.enterWith(G.users[1]),await M.command('/nutmua Maestro https://t.me/maestro?start='+A+'-r-abc',{})),/Đã thêm nút mua/); assert.deepEqual(M.buyLinks('bsc',PEPE).map(x=>x[0]),['Maestro','PancakeSwap','Jumper']); assert.equal(M.buyLinks('bsc',PEPE)[0][1],'https://t.me/maestro?start='+PEPE+'-r-abc'); assert.match(await M.command('/nutmua X http://x.com',{}),/Thêm nút mua/);
 
 // --- 10. hai mẫu tin: ví cá nhân gọn, smart money/dự án đầy đủ
@@ -204,8 +204,8 @@ console.log('RPC calls',rpcCalls,'\nTẤT CẢ ĐẠT')
   let n=0; for(let i=0;i<4;i++){head+=3;await go();if(s5.fast)await s5.fast();n+=mine().length;} assert.equal(n,0,'đứng yên mà vẫn báo '+n+' tin');
   tx(9201,head+1,POOL,JUNK,0,[tr(JUNK,POOL,Q,5000,18)]); tx(9202,head+1,POOL,USDC,0,[tr(USDC,POOL,Q,0.001,6)]); head+=3; await go(); assert.deepEqual(mine(),[],'rác và bụi người khác gửi vào');
   setBal(Q,head+1,999.9999); head+=3; await go(); assert.deepEqual(mine(),[],'phí gas lẻ');
-  tx(9203,head+1,Q,POOL,0,[tr(USDC,Q,POOL,2,6)]); head+=3; await go(); let o=mine(); assert.equal(o.length,1,'2$ thật thì phải báo'); assert.match(o[0],/Đã gửi: 2\.00 USDC/);
-  setBal(Q,head+1,998.9999); head+=3; await go(); o=mine(); assert.equal(o.length,1); assert.match(o[0],/Đã gửi: 1\.00 ETH .*qua hợp đồng/); assert.doesNotMatch(o[0],/Giá: chưa có/);
+  tx(9203,head+1,Q,POOL,0,[tr(USDC,Q,POOL,2,6)]); head+=3; await go(); await M.sleep(200); let o=mine(); assert.equal(o.length,1,'2$ thật thì phải báo'); assert.match(o[0],/Đã gửi: 2\.00 USDC/);
+  setBal(Q,head+1,998.9999); head+=3; await go(); await M.sleep(200); o=mine(); assert.equal(o.length,1); assert.match(o[0],/Đã gửi: 1\.00 ETH .*qua hợp đồng/); assert.doesNotMatch(o[0],/Giá: chưa có/);
   console.log('2.4.1 ĐẠT'); }
 // --- 2.5: nút Cập nhật
 { const fs=await import('node:fs'), of=globalThis.fetch, cwd=process.cwd(), D='/tmp/wb-upd', V=M.VERSION, sum='ab'.repeat(32); fs.rmSync(D,{recursive:true,force:true}); fs.mkdirSync(D); process.chdir(D);
@@ -241,4 +241,11 @@ console.log('RPC calls',rpcCalls,'\nTẤT CẢ ĐẠT')
   p=M.press('aw:0'); assert.equal(p[2],true); assert.match(p[0].t,/có <b>32<\/b> tin/); assert(p[0].t.includes('VÍ 30')&&!p[0].t.includes('VÍ 5<')&&p[0].t.includes('/tx/0x30')); assert(strip(p[0].t).length<4096); assert.equal((p[0].t.match(/<a /g)||[]).length,(p[0].t.match(/<\/a>/g)||[]).length);
   M.alert('tin mới',5); assert.equal(M.drain().length,1,'bật lại thì báo bình thường'); await M.command('/tat',{}); M.alert('x',1); assert.equal(M.drain().length,0); assert.match((await M.command('/bat',{})).t,/có <b>1<\/b> tin/); await M.command('/tat',{}); assert.match((await M.command('/bat',{})).t,/không có tin nào/); assert.equal(M.press('aw:0')[0],'main');
   const v=M.newUser(77,'Khách'); await M.command('/tat',{}); M.als.run(v,()=>M.alert('cho khách',1)); assert.equal(M.drain().length,1,'mỗi người một công tắc'); await M.command('/bat',{}); M.removeUser(77); console.log('2.6 ĐẠT'); }
+// --- 2.7: gửi ngay, điền sau; ví tự thêm đi trước
+{ const u=M.als.getStore(), of=globalThis.fetch, wait=ms=>new Promise(r=>setTimeout(r,ms)); u.manual={}; u.cfg={}; u.min.manual=10; u.paused=false; const Q='0x'+'9b'.repeat(20), P2='0x'+'9c'.repeat(20); await M.command('/them '+Q+' VÍ GẤP',{}); M.drain();
+  M.alert('smart 1',1e9); M.alert('smart 2',1e9); M.alert('gấp 1',5,Q); M.alert('gấp 2',5,Q); assert.deepEqual(M.drain().map(x=>x.text),['gấp 1','gấp 2','smart 1','smart 2']);
+  globalThis.fetch=async(x,q={})=>{ if(String(x).includes('blockscout')&&String(x).toLowerCase().includes(P2)){await wait(900);return J({metadata:{tags:[{name:'Binance Deposit'}]}});} return of(x,q); };
+  failFirst=false; const s7=new M.Scanner('eth'); await s7.cycle(); M.drain(); s7.rpc.err=''; tx(9700,head+1,Q,P2,0,[tr(USDC,Q,P2,350,6)]); head+=3; const t0=Date.now(); await s7.tx(Q,h(9700),s7.ep); let o; while(!(o=M.drain()).length)await wait(10); const ms=Date.now()-t0; assert(ms<800,'không được chờ nhãn: '+ms); assert.equal(o.length,1); assert(!/Binance/.test(o[0].text)&&/350\.00/.test(o[0].text)); const l=await o[0].later; assert.match(strip(l),/Đến: Binance Deposit 🏦/); assert(!l.includes('⏳'));
+  // hai đường nghe cùng báo một giao dịch: chỉ một tin
+  tx(9701,head+1,Q,POOL,0,[tr(USDC,Q,POOL,360,6)]); head+=3; const j={h:h(9701),a:Q,l:[[USDC,360000000n]]}; await Promise.all([s7.handle([{...j}],s7.ep,0,true),s7.handle([{...j}],s7.ep,0,true)]); await wait(1200); assert.equal(M.drain().length,1); await s7.cycle(); await wait(300); assert.equal(M.drain().length,0); globalThis.fetch=of; console.log('2.7 ĐẠT'); }
 process.exit(0);
