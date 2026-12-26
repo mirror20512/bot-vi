@@ -1,3 +1,3 @@
-3.1.0
-5973f82900c6c7925bdb28437fa5e5331557d2be25c234eb64b8eda3d0f85ffc
-Nút tắt/bật ví top Hyperliquid cho cả bot. Sau khi cập nhật, nhóm này đang TẮT, muốn bật lại thì bấm ở menu.
+3.2.0
+11a11313ec0d410c3303472a7c4a3c3aa176eaf805885ef3aa618066d3fd1e63
+Theo dõi ví MM: DWF Labs, Wintermute, Jump Trading, GSR, Cumberland, Amber Group. Báo khi thêm/rút thanh khoản, được cấp hoặc thực hiện quyền mua, mượn coin từ escrow, rồi theo tiếp coin đó 72 giờ. Kèm OI và funding futures. Thấy ví MM mới thì bot hỏi bạn. Bấm 🐋 Ví MM trong menu, thêm ví bằng /mm. Sau khi cài, nhóm này đang BẬT cho mọi người dùng, chỉ báo từ 10.000$.
