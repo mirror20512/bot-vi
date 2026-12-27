@@ -359,5 +359,39 @@ console.log('RPC calls',rpcCalls,'\nTẤT CẢ ĐẠT')
     assert.match(M.als.run(v,()=>M.press('ml:'+NM))[1],/Chỉ chủ bot/); assert(!(NM in G.mmW)); const pg=M.press('ml:'+NM); assert.match(pg[0].t,/Đã thêm[\s\S]*Wintermute 9/); assert.equal(G.mmW[NM],'Wintermute 9'); assert.match(strip(M.mmPage().t),/Wintermute: 8 ví/); assert.match(M.press('mx:'+NW)[0].t,/bỏ qua/); globalThis.fetch=of2; }
   // nâng cấp từ bản cũ: giữ lựa chọn cũ
   v.events={perp:true,buy:true,sell:true,swap:true,transfer:true,cex:true,stake:false,ledger:true}; v.min={hl:1,smart:2,proj:3,manual:4}; v.groups={hl:true,dex:false,proj:true,founder:true,manual:true}; delete v.mmAll; M.migrate(); assert.deepEqual([v.events.lp,v.events.opt,v.min.mm,v.min.hl,v.groups.mm,v.groups.dex,v.mmAll],[false,true,10000,1,true,false,false]);
-  globalThis.fetch=of; console.log('3.2 ĐẠT'); }
+  console.log('3.2 ĐẠT');
+  // --- 3.3: dồn sàn, lệnh chia nhỏ, futures dễ bị ép giá, nhật ký xuyên mạng
+  { M.als.enterWith(u); v.paused=true; u.groups.mm=true; u.mmAll=false; G.mmW={}; G.mmT={}; G.mmI={}; G.mmG={}; u.mmBig={}; u.mmF={}; await M.command('/mm '+DN+' DWF Labs AIN',{}); M.drain();
+    const SML='0x'+'6a'.repeat(20), KN='0x'+'6b'.repeat(20), SMB='0x'+'6c'.repeat(20), DP='0x'+'6e6f'.repeat(10), of3=globalThis.fetch; PX[SML]=['SML',0.1,18]; PX[KN]=['KNW',2,18]; PX[SMB]=['SML',0.101,18]; let fund='-0.0021', oi=[100,2], oiv='12330000';
+    globalThis.fetch=async(x,o={})=>{ x=String(x);
+      if(x.includes('dexscreener')){ const r=await of3(x,o), l=await r.json(); if(Array.isArray(l))for(const p of l){ const a=p.baseToken.address; if(a===SML||a===SMB)Object.assign(p,{marketCap:1e7,liquidity:{usd:5e5}}); if(a===KN)Object.assign(p,{marketCap:2e7,liquidity:{usd:4e4}}); if(a===AIN)p.marketCap=1.17e7; } return J(l); }
+      if(o.body&&String(o.body).includes('eth_getLogs')&&JSON.parse(o.body).params?.[0]?.topics?.[1]===pad(DP)) return J({jsonrpc:'2.0',id:1,result:Object.values(txs).flatMap(q=>q.logs).filter(l=>l.topics[1]===pad(DP))});
+      if(x.includes('llama.fi')&&x.includes(KN)) return J({coins:{['ethereum:'+KN]:{price:2,symbol:'KNW',decimals:18,confidence:.99}}});
+      if(x.includes('fapi.binance.com')){ const s=x.match(/symbol=(\w+)/)[1]; if(!['AINUSDT','SMLXUSDT'].includes(s))return J({code:-1121},400); if(x.includes('premiumIndex'))return J({markPrice:s==='AINUSDT'?'0.064':'0.1',lastFundingRate:fund}); if(x.includes('fundingRate'))return J([{fundingTime:1e12},{fundingTime:1e12+4*36e5}]); return J(Array.from({length:25},(_,i)=>({sumOpenInterest:String(oi[0]+i*oi[1]),sumOpenInterestValue:oiv}))); }
+      return of3(x,o); };
+    // chia nhỏ: mỗi lần 9K, dưới mức báo 10K; 0,5% vốn hoá = 50K
+    let m; for(let i=0;i<5;i++){ const f=i%2?D1:DN; m=await go(f,SML,[tr(SML,f,CEX,90000,18)],'0xa9059cbb'); assert.equal(m.length,0,'lần '+i); }
+    m=await go(DN,SML,[tr(SML,DN,CEX,90000,18)],'0xa9059cbb'); assert.equal(m.length,1); console.log('\n'+m[0]+'\n'); assert.match(m[0],/🏦 DWF LABS DỒN SML LÊN SÀN · \$54\.0K/); assert.match(m[0],/24 giờ qua: 6 lệnh, 2 ví/); assert.match(m[0],/Bằng 0\.5% vốn hoá \(\$10\.\d+M\)/); assert.match(m[0],/Giá:[\s\S]*FDV:[\s\S]*TXID:/); assert.match(m[0],/nạp lên sàn 6 lần \$54\.0K/);
+    m=await go(DN,SML,[tr(SML,DN,CEX,90000,18)],'0xa9059cbb'); assert.equal(m.length,0,'chưa gấp đôi thì không báo lại'); m=await go(DN,SML,[tr(SML,DN,CEX,5e5,18)],'0xa9059cbb'); assert.equal(m.length,1,'gấp đôi thì báo lại');
+    // mua bán qua lại: trừ nhau, im lặng; coin gốc và coin to thì im lặng
+    for(const [q,w2] of [[4e5,1],[4e5,0],[4e5,1]]) { m=await go(WM,POOL,w2?[tr(USDC,WM,POOL,q*.1,6),tr(SML,POOL,WM,q,18)]:[tr(SML,WM,POOL,q,18),tr(USDC,POOL,WM,q*.1,6)]); assert.equal(m.length,0); }
+    m=await go(WM,POOL,[tr(USDC,WM,POOL,40000,6),tr(SML,POOL,WM,4e5,18)]); assert.equal(m.length,1); assert.match(m[0],/🟢 WINTERMUTE GOM SML TRÊN DEX · \$80\.0K[\s\S]*tổng \$120\.0K, trừ chiều ngược lại còn \$80\.0K/); m=await go(DN,PEPE,[tr(PEPE,DN,CEX,2e10,18)],'0xa9059cbb'); assert.equal(m.length,0,'200K so với vốn hoá 4 tỷ là chuyện thường');
+    // coin trong danh sách CMC (giá từ nguồn khác): vẫn phải có vốn hoá
+    m=await go(DN,KN,[tr(KN,DN,CEX,60000,18)],'0xa9059cbb'); assert.equal(m.length,1); assert.match(m[0],/DỒN KNW LÊN SÀN[\s\S]*Bằng 0\.6% vốn hoá \(\$20/);
+    // địa chỉ nạp riêng chưa có nhãn: vài giây sau mới biết là của sàn
+    G.mmT={}; G.mmI={}; G.mmG={}; u.mmBig={}; m=await go(DN,SML,[tr(SML,DN,DP,7e5,18)],'0xa9059cbb'); assert.equal(m.length,0); tx(++id,head+1,DP,SML,0,[tr(SML,DP,CEX,7e5,18)],'0xa9059cbb'); head+=3; await sc.cycle(); await M.sleep(5500); m=M.drain(); assert.equal(m.length,1,'nhận ra địa chỉ nạp muộn'); assert.match(strip(m[0].text),/DỒN SML LÊN SÀN · \$70\.0K/);
+    // tắt được
+    u.mmBig={}; M.press('mk:f'); assert.equal(u.mmFlow,false); m=await go(DN,SML,[tr(SML,DN,CEX,7e5,18)],'0xa9059cbb'); assert.equal(m.length,0); M.press('mk:f');
+    // xuyên mạng: cùng tên, giá sát nhau thì chung nhật ký; giá lệch xa hoặc cùng mạng khác hợp đồng thì không
+    assert.equal(M.mmGid('base',{t:SMB,sym:'SML',p:0.101}),'eth:'+SML); assert.equal(M.mmGid('bsc',{t:ad('7a'),sym:'SML',p:5}),'bsc:'+ad('7a')); assert.equal(M.mmGid('base',{t:ad('7b'),sym:'SML',p:0.1}),'base:'+ad('7b'));
+    { const nb=M.scanners.base||(M.scanners.base=new M.Scanner('base')), it=(o)=>({t:SMB,sym:'SML',amt:1e5,usd:1e4,p:.101,...o}); G.mmT={}; G.mmI={}; G.mmG={}; await M.mmTrack(sc,DN,{value:3e4,outs:[{t:SML,sym:'SML',amt:3e5,usd:3e4,p:.1,peer:Z}],ins:[]}); const x=await M.mmTrack(nb,DN,{value:1e4,outs:[it({peer:CEX})],ins:[]}); assert.match(strip(x.lines.join('\n')),/chuyển qua cầu nối \$30\.0K/); assert.match(strip(x.lines.join('\n')),/nạp coin lên sàn 1 phút sau khi chuyển coin qua mạng khác/); const y=await M.mmTrack(nb,DN,{value:1e4,outs:[it({peer:CEX})],ins:[]}); assert.match(strip(y.lines.join('\n')),/\(Ethereum\)[\s\S]*\(Base\)/); }
+    // futures: theo chu kỳ thật, mỗi coin một lần
+    G.mmT={}; G.mmI={}; G.mmG={}; M.drain(); m=await go(DN,OWN,[tr(O2,DN,Z,844678,18),tr(AIN,O2,DN,844678,18),tr(USDC,DN,OWN,45789.99,6)]); assert.equal(m.length,1);
+    oiv='5000000000'; const T0=Date.now; Date.now=()=>T0()+61000; assert.equal(await M.mmFutTick(),1); m=M.drain(); console.log(strip(m[0].text)+'\n'); assert.match(strip(m[0].text),/AIN: FUTURES DỄ BỊ ÉP GIÁ[\s\S]*bằng \d+% vốn hoá · funding -0\.210% mỗi 4 giờ \(quy ra 8 giờ: -0\.420%\)[\s\S]*futures lớn hơn cả vốn hoá; funding âm sâu[\s\S]*thực hiện quyền mua/); assert.equal(await M.mmFutTick(),0,'không lặp lại');
+    fund='0.0001'; oiv='1000000'; Date.now=()=>T0()+140000; u.mmF={}; assert.equal(await M.mmFutTick(),0,'futures bình thường'); M.press('mk:u'); fund='-0.01'; Date.now=()=>T0()+220000; assert.equal(await M.mmFutTick(),0,'đã tắt'); M.press('mk:u'); Date.now=T0;
+    assert.deepEqual(M.futRisk({oi:4e6,f:0.0001,ch:0.1,h:8},1e7),{lv:0,W:[],go:false}); assert.equal(M.futRisk({oi:6e6,f:0.0001,ch:0.4,h:8},1e7).go,true); assert.equal(M.futRisk({oi:1e6,f:-0.0003,ch:0,h:1},1e7).go,true,'funding 1 giờ phải quy ra 8 giờ'); assert.equal(M.futRisk({oi:1e6,f:-0.0003,ch:0,h:8},1e7).go,false);
+    // coin đổi mã
+    assert.equal(await M.futures('SML',0.1),null); assert.match((await M.command('/futures sml smlx',{})),/SMLX/); assert.equal((await M.futures('SML',0.1)).ex,'Binance'); await M.command('/futures sml',{}); assert.deepEqual(G.futAs,{}); assert.match(M.als.run(v,()=>M.command('/futures a b',{}))?.then?await M.als.run(v,()=>M.command('/futures a b',{})):'',/Chỉ chủ bot/);
+    v.paused=false; assert(M.mmPage().t.length<4096); assert.equal(v.mmFlow,true); assert.equal(v.mmFut,true); assert.equal(sc.lost,0); globalThis.fetch=of3; }
+  globalThis.fetch=of; console.log('3.3 ĐẠT'); }
 process.exit(0);
