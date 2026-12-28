@@ -11,3 +11,7 @@ Theo dõi ví trên Hyperliquid và các mạng EVM, báo về Telegram. Chỉ �
 ## Cập nhật
 
 Chủ bot bấm 🩺 Tình trạng → ⬆️ Cập nhật. `ban-moi.txt` ghi số phiên bản, sha256 của `bot.min.mjs` và nội dung thay đổi. `cap-nhat.sh` (chạy ngoài bot) tải, đối chiếu, thay file và tự quay lại bản cũ nếu bản mới không chạy được.
+
+## Sao lưu
+
+Mỗi tối bot gửi chủ bot một file `sao-luu-*.json`. Ví của chủ bot để dạng đọc được; ví của khách mã hoá AES-256-GCM bằng mã chủ bot. Chuyển tiếp file cho bot mới để khôi phục.
