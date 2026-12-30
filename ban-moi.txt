@@ -1,3 +1,3 @@
-3.4.0
-083b5a78f7c0a38cf44bbed778da1e0a9fb46319ed5688bb35067602503b291b
-Tự sao lưu mỗi tối. Menu chính còn 6 nút, phần còn lại trong Cài đặt. Ví dự án chỉ báo khi nạp lên sàn hoặc bán ra. Dán link giao dịch để hỏi vì sao bot không báo.
+3.5.0
+da91a9eae9e714f68d00dc18bb46de4eb839cf3c7a0fb8b71c773e0175da31e8
+Tin gấp: đang tắt thông báo mà có chuyện lớn thì vẫn gọi, nhắc lại tới khi bấm Đã xem (chọn trong Cài đặt, mặc định tắt). Nhận ra các ví có vẻ cùng một chủ, tin nhiều ví cùng mua đếm theo số người.
