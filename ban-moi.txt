@@ -1,3 +1,3 @@
-3.4.0
-083b5a78f7c0a38cf44bbed778da1e0a9fb46319ed5688bb35067602503b291b
-Tự sao lưu mỗi tối. Menu chính còn 6 nút, phần còn lại trong Cài đặt. Ví dự án chỉ báo khi nạp lên sàn hoặc bán ra. Dán link giao dịch để hỏi vì sao bot không báo.
+3.5.0
+300f769da81cd48c468485c174112491bb6a5e9da166e742ee0a2ca6b7630d2c
+Bảo mật: báo ngay khi kho GitHub có thay đổi, cảnh báo địa chỉ nhái ở ví của bạn, trang 🛡 Bảo mật trong Cài đặt, huỷ link mời, nút cho rời khi có người vào. Ví MM: 📊 chấm điểm tin theo giá sau 1, 4, 24 giờ; 🔎 bắt quyền mua của cả ví lạ (đang BẬT, tắt ở 🐋 Ví MM).

@@ -15,3 +15,7 @@ Chủ bot bấm 🩺 Tình trạng → ⬆️ Cập nhật. `ban-moi.txt` ghi s�
 ## Sao lưu
 
 Mỗi tối bot gửi chủ bot một file `sao-luu-*.json`. Ví của chủ bot để dạng đọc được; ví của khách mã hoá AES-256-GCM bằng mã chủ bot. Chuyển tiếp file cho bot mới để khôi phục.
+
+## Bảo mật
+
+Bot 30 phút xem `ban-moi.txt` một lần và nhắn chủ bot khi có bản mới, hoặc khi thông tin trên GitHub không khớp bản đang chạy. Địa chỉ nhái (trùng đầu và đuôi với địa chỉ quen) được cảnh báo ở ví tự thêm. Chấm điểm tin MM: `S.sig`, giá sau 1, 4, 24 giờ. Quyền mua của ví lạ: tìm theo mã sự kiện của Router MYSO v3, kiểm tra lại bằng `optionInfo()` và số coin trong escrow.
