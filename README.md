@@ -51,3 +51,7 @@ Bật sẵn. Từ 4.2.3 bot chỉ ẩn đúng BTC, ETH, SOL, BNB, USDT, USDC, DA
 ## Canh mất peg (4.3)
 
 Mỗi phút đo 105 token (stablecoin, coin bọc, coin stake) trên 9 mạng. Giá lấy theo tỉ lệ ngay trong pool DEX (DexScreener), đối chiếu với giá chung DefiLlama. Chỉ báo khi lệch hai lượt liền. Mặc định: stablecoin từ 1%, coin bọc và stake từ 2%. Coin stake so với tỉ lệ bình thường mấy ngày qua. Chỉnh ở Cài đặt → ⚖️ Mất peg. Lệnh: `/peg`, `/peg 0x... ETH`, `/peg xoa 0x...`.
+
+## Canh hack (4.4)
+
+Mỗi phút quét mọi coin CoinMarketCap đang xếp hạng (2 lần gọi, khoảng 120 GB nhận về mỗi tháng), hai kênh Telegram công khai (Defimon, ZachXBT), và 5 phút một lần danh sách hack của DefiLlama. Coin rơi từ 30% trong vài phút thì đối chiếu giá DEX, đọc 10 phút giao dịch gần nhất xem có in thêm coin, ví nào xả. Gửi bảng quét im lặng mỗi giờ. Không đọc được X. Chỉnh ở Cài đặt → 🛡 Canh hack, lệnh `/hack`.

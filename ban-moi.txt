@@ -1,3 +1,3 @@
-4.3.0
-c60dd5b00590901f048478d1349024fb74af5faad4cb2e2ddeaa97ce86a32748
-Thêm ⚖️ canh mất peg: báo khi stablecoin lệch khỏi , hoặc coin bọc, coin stake (WBTC, stETH, JitoSOL...) lệch so với coin gốc, và khi về lại peg. Chỉnh ở Cài đặt, nút ⚖️ Mất peg, hoặc gõ /peg.
+4.4.0
+bf97a734d75778bd5b15e709e5340bacaf84182e727298e55dddfbff50940ce4
+Thêm 🛡 canh hack: báo vụ hack mới từ Telegram và DefiLlama, quét mọi coin CoinMarketCap mỗi phút để tìm coin rơi bất thường, soi có in thêm coin hay ví nào xả. Kèm bảng quét mỗi giờ. Gõ /hack.
