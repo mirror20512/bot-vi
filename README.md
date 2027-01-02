@@ -44,9 +44,9 @@ Mỗi 90 giây đọc sự kiện chuyển token của ví nóng 13 sàn trên E
 
 `S.op` giữ mọi escrow MYSO v3 còn hiệu lực trên 8 mạng (`OPT_ON`). `opSeen` cập nhật theo sự kiện của Router, `opBack` dò ngược 150 ngày, `opTick` 10 phút một lần so giá thị trường với giá mua và hạn. Escrow phải thật sự giữ coin mới được ghi.
 
-## Bỏ qua coin lớn (4.2)
+## Ẩn top coin (4.5)
 
-Bật sẵn. Từ 4.2.3 bot chỉ ẩn đúng BTC, ETH, SOL, BNB, USDT, USDC, DAI. Bản bọc và bản stake (WETH, WBTC, stETH, JitoSOL...) cùng mọi coin khác vẫn báo. Ví tự thêm tay báo đủ. Chỉnh ở Cài đặt → 🙈 Coin lớn, hoặc gõ `/an WETH`.
+Bật sẵn: không báo lệnh thường của top 20 CoinMarketCap (tự cập nhật) và BTC, ETH, SOL, BNB, HYPE, USDT, USDC, DAI, WBTC, WETH, WHYPE. Các coin này chỉ báo khi giá giật từ 10% trong 1 giờ, bị hack, hoặc mất peg. Altcoin khác và ví tự thêm tay báo đủ. Chỉnh ở Cài đặt → 🙈 Top coin, hoặc gõ `/an PEPE`.
 
 ## Canh mất peg (4.3)
 

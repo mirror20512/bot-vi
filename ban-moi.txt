@@ -1,3 +1,3 @@
-4.4.0
-bf97a734d75778bd5b15e709e5340bacaf84182e727298e55dddfbff50940ce4
-Thêm 🛡 canh hack: báo vụ hack mới từ Telegram và DefiLlama, quét mọi coin CoinMarketCap mỗi phút để tìm coin rơi bất thường, soi có in thêm coin hay ví nào xả. Kèm bảng quét mỗi giờ. Gõ /hack.
+4.5.0
+ffe065506f326271fb822a631516a15172271a0449200f57c0109b7d3c18efe5
+Ẩn HYPE và top 20 coin. Các coin này chỉ báo khi giá giật từ 10% trong 1 giờ, bị hack hoặc mất peg. Altcoin khác vẫn báo đủ. Chỉnh ở Cài đặt, nút 🙈 Top coin.
