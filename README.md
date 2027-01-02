@@ -19,3 +19,7 @@ Mỗi tối bot gửi chủ bot một file `sao-luu-*.json`. Ví của chủ bot
 ## Bảo mật
 
 Bot 30 phút xem `ban-moi.txt` một lần và nhắn chủ bot khi có bản mới, hoặc khi thông tin trên GitHub không khớp bản đang chạy. Địa chỉ nhái (trùng đầu và đuôi với địa chỉ quen) được cảnh báo ở ví tự thêm. Chấm điểm tin MM: `S.sig`, giá sau 1, 4, 24 giờ. Quyền mua của ví lạ: tìm theo mã sự kiện của Router MYSO v3, kiểm tra lại bằng `optionInfo()` và số coin trong escrow.
+
+## Nạp rút lớn trên sàn
+
+Mỗi 90 giây đọc sự kiện chuyển token của ví nóng 13 sàn trên Ethereum, BNB, Base, Arbitrum (`CXH`, nguồn: Dune spellbook), bất kể ai gửi. `S.cx` giữ nạp và rút theo giờ từng sàn trong 24 giờ. Chưa thấy ETH, BNB gốc và Solana, Tron.
