@@ -1,3 +1,3 @@
-4.6.0
-f7d61bf676037538ceb9e02a7735e61bc0b9486d4a94fa199c36b743d9155997
-Tin MM và làm giá ngắn gọn hơn hẳn: bỏ dòng giải thích, bỏ dòng lặp, gộp giá và link còn hai dòng. Muốn bản đầy đủ thì vào Cài đặt, tắt ✂️ Tin gọn.
+4.6.1
+d096ee8f92b2de9f3be1a2ac5b1984848e23fea64bc7af487c122894d9304d82
+Sửa canh hack và top coin: bot tự giãn nhịp vẫn báo, WLFI và WBT giật mạnh không còn bị bỏ sót, nhiều coin cùng rơi thì báo đủ, không gắn nhầm nhãn hack. Tin hack và mất peg được gửi trước mọi tin khác.
