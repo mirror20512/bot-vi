@@ -39,3 +39,7 @@ Mỗi 90 giây đọc sự kiện chuyển token của ví nóng 13 sàn trên E
 ## Radar làm giá
 
 `rdTick` 5 phút một lần lấy bảng tăng, giảm, funding của futures Binance (`futAll`, `rdList`). Coin mới lọt bảng thì `rdPrep` tìm contract, đọc ngược tối đa 6 giờ chuyển coin (`gomBack`), rồi `rdText` ghép futures, tỉ lệ long short, mạng ví gom (`gomNets`), ví xả (`gomDump`) và nhật ký MM. `S.act` nhớ mỗi ví từng gom những coin nào.
+
+## Sổ quyền mua ký quỹ
+
+`S.op` giữ mọi escrow MYSO v3 còn hiệu lực trên 8 mạng (`OPT_ON`). `opSeen` cập nhật theo sự kiện của Router, `opBack` dò ngược 150 ngày, `opTick` 10 phút một lần so giá thị trường với giá mua và hạn. Escrow phải thật sự giữ coin mới được ghi.
