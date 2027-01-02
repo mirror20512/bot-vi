@@ -22,4 +22,12 @@ Bot 30 phút xem `ban-moi.txt` một lần và nhắn chủ bot khi có bản m�
 
 ## Nạp rút lớn trên sàn
 
-Mỗi 90 giây đọc sự kiện chuyển token của ví nóng 13 sàn trên Ethereum, BNB, Base, Arbitrum (`CXH`, nguồn: Dune spellbook), bất kể ai gửi. `S.cx` giữ nạp và rút theo giờ từng sàn trong 24 giờ. Chưa thấy ETH, BNB gốc và Solana, Tron.
+Mỗi 90 giây đọc sự kiện chuyển token của ví nóng 13 sàn trên Ethereum, BNB, Base, Arbitrum (`CXH`, nguồn: Dune spellbook), bất kể ai gửi. `S.cx` giữ nạp và rút theo giờ từng sàn trong 24 giờ. Sui đọc qua GraphQL (JSON-RPC đã ngừng), Tron qua `eth_getLogs`; ví sàn hai mạng này từ Dune và DefiLlama (`ALT_CX`). Chưa thấy coin gốc của mạng và Solana.
+
+## MAGMA (Sui)
+
+`MAG` là mã contract duy nhất được nhận, vì có coin giả trùng tên. `MAG_W` là các ví kho, ví lớn, ví liên quan dự án; vai trò là suy từ số dư và lịch sử. Mỗi 75 giây so số dư, thấy đổi thì đọc giao dịch; ví nhận coin được tự thêm vào `S.mag.w`.
+
+## Tìm MM
+
+`mfNote`: ví nạp rút từ 3 coin khác nhau, tổng từ $300K trong 7 ngày, không có nhãn và không phải hợp đồng thì nhắn hỏi chủ bot, tối đa 6 ví mỗi ngày.

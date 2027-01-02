@@ -1,3 +1,3 @@
-3.7.0
-a10e9801e84fccc7b9ce92968a23b10c723f34d5f5012cba24364d6b50471ef8
-Thêm 🏦 Nạp rút sàn: báo lệnh nạp, rút lớn ở 13 sàn bất kể ai gửi, cộng dồn 24 giờ, bảng coin bị dồn lên và rút khỏi sàn nhiều nhất (đang BẬT, chỉnh trong Cài đặt). Thêm ví MM: B2C2, Galaxy Digital, FalconX, Flow Traders, Flowdesk, và ví mới của GSR, Amber.
+3.8.0
+f4cbc14ab1f1d6365316015cc242b313e8b05d961998dbe1f7be9bd2b0ada345
+Thêm 🌋 theo dõi riêng MAGMA: kho coin xuất ra, nạp rút sàn, ví gom, futures. Nạp rút sàn chạy thêm Sui và Tron. 🕵️ Tự tìm ví có thể là MM trên Ethereum, BNB, Base, Arbitrum, Sui, Tron và nhắn hỏi chủ bot.
