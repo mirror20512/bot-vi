@@ -20,7 +20,7 @@ const OWNER_CODE = (ENV.OWNER_CODE || '').trim(); // mật khẩu nhận quyền
 const SHARED = ENV.SHARED_HOST === '1'; // chạy chung máy với trang arbitrage: nhường bớt lượt gọi API dùng chung IP
 const DATA_DIR = ENV.DATA_DIR || './data';
 const FILE = path.join(DATA_DIR, 'state.json');
-export const VERSION = '4.5.0';
+export const VERSION = '4.6.0';
 
 // ---------------------------------------------------------------- tiện ích ---
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -220,7 +220,7 @@ const SEL_UNSTAKE = new Set(['0x2e1a7d4d', '0x2e17de78', '0x69328dec', '0xe9fad8
 export const USER = {
   chat: null, paused: false, n: { hl: 100, dex: 100, proj: 200 }, perCoin: 3, hlWin: 'month', hideMM: true,
   min: { hl: 100000, smart: 10000, proj: 50000, mm: 10000, manual: 10, cx: 500000, mag: 100000, gom: 50000 },
-  groups: { hl: true, dex: true, proj: true, founder: true, mm: true, manual: true }, projAll: false, mmAll: false, mmFlow: true, mmFut: true, mmOpt: true, cx: true, gom: true, rdU: true, rdD: true, rdF: true, rdP: 30, pegU: true, pegW: true, pegUp: 1, pegWp: 2, hw: true, hwP: 30, hwR: 60, noBig: true, bigV: 3, big: ['BTC', 'ETH', 'SOL', 'BNB', 'HYPE', 'USDT', 'USDC', 'DAI', 'WBTC', 'WETH', 'WHYPE'], topN: 20, bigOn: [], topM: true, topP: 10,
+  groups: { hl: true, dex: true, proj: true, founder: true, mm: true, manual: true }, projAll: false, mmAll: false, mmFlow: true, mmFut: true, mmOpt: true, cx: true, gom: true, rdU: true, rdD: true, rdF: true, rdP: 30, pegU: true, pegW: true, pegUp: 1, pegWp: 2, hw: true, hwP: 30, hwR: 60, noBig: true, bigV: 3, big: ['BTC', 'ETH', 'SOL', 'BNB', 'HYPE', 'USDT', 'USDC', 'DAI', 'WBTC', 'WETH', 'WHYPE'], topN: 20, bigOn: [], topM: true, topP: 10, lean: true,
   events: { perp: true, buy: true, sell: true, swap: true, transfer: true, cex: true, lp: true, opt: true, stake: true, ledger: true },
   chainsOff: [], manual: {}, hidden: {}, muted: {}, cfg: {}, sent: 0,
 };
@@ -350,8 +350,31 @@ export function comeBack() { // trả về bản tóm tắt những gì đã x�
   const k = [[{ text: '📋 Mở menu', callback_data: 'p:main' }]]; if (!w.n) return { t: `🔔 <b>Đã bật lại thông báo.</b>\n\nTrong ${dur} bạn vắng mặt không có tin nào.`, k };
   return { t: `🔔 <b>Đã bật lại thông báo.</b>\n\nTrong ${dur} bạn vắng mặt có <b>${w.n}</b> tin.${w.n > w.top.length ? ` ${w.top.length} tin lớn nhất:` : ''}\n\n${[...w.top].sort((a, b) => a.t - b.t).map(x => `🕐 ${clock(x.t).slice(0, 5)}\n${x.s}`).join('\n\n')}`, k };
 }
+// Tin gọn: bỏ dòng giải thích và dòng lặp, gộp phần cuối còn hai dòng. Tin hack, mất peg và các bảng giữ nguyên
+const LEAN_NO = /^(👋|🛰|🌙|📊|🛡|⚖️)|VỤ HACK|MẤT PEG|LỆCH PEG|VỀ LẠI PEG|CẢNH BÁO TỪ|THỊ TRƯỜNG RƠI|TOP COIN GIẬT|RƠI \d+% TRONG|VÍ NÀY CÓ THỂ|VÍ MM MỚI|VÍ PHỤ MỚI/;
+const LEAN_CUT = /^(Coin (lên|rời) sàn|Tính cả mua|Trước giờ kho|🔒 Escrow:|📄 |🤝 |↕️|\s+Nạp .* rút |🏦 24 giờ qua|📜 (<b>)?Mạng lớn nhất|🔎 Soi |🔎 Chưa )/;
+export function lean(s) {
+  if (!s || LEAN_NO.test(s)) return s; const A = s.replace(/(^|\n)⚠️ <i>([^<.]+)\.?[^<]*<\/i>/g, '$1⚠️ $2').replace(/<i>(?:(?!<\/i>)[\s\S])*<\/i>/g, '').split('\n'), out = [], f = {}, hasV = A.some(x => x.startsWith('💵 ')); let sec = '', net = '', cnt = 0;
+  for (let i = 0; i < A.length; i++) {
+    let x = A[i].trimEnd(), m; if (!x.trim()) { sec = ''; continue; }
+    if ((m = /^(Giá|FDV|KL 24h): <b>(.*)<\/b>$/.exec(x))) { f[m[1]] = m[2]; continue; } if ((m = /^Buy: (.+)$/.exec(x))) { f.buy = m[1]; continue; } if ((m = /^TXID: (.+)$/.exec(x))) { f.tx = /<a href="([^"]+)"/.exec(m[1])?.[1]; continue; }
+    if (x.startsWith('⛓ ')) { net = x.split(' · ').filter(y => !/^\d\d:\d\d(:\d\d)?$/.test(y)).join(' · '); continue; }
+    if (sec === 'story' && /^\s+\d/.test(x)) { const y = x.replace(/^\s+(\d\d[-/]\d\d )?\d\d:\d\d( \d\d[-/]\d\d)?\s+/, ''); out.at(-1).l.push(y); continue; } if (sec === 'cut' && /^\s/.test(x)) continue;
+    if ((sec === 'gom' || sec === 'xa') && x.startsWith('• ')) { if (out.at(-1).l.length < 2) out.at(-1).l.push(x.slice(2).replace(/(<b>[+-][^<]+<\/b>).*$/, '$1').replace(/: (<b>[+-])/, ' $1')); continue; } sec = '';
+    if (x.startsWith('📜 ') && / 72 giờ qua:$/.test(x)) { sec = 'story'; out.push({ h: '📜 72 giờ: ', l: [], j: ' → ', k: 3 }); continue; } if (LEAN_CUT.test(x)) { sec = 'cut'; continue; }
+    if ((m = /^(🕸 <b>Đang gom|🔻 <b>Đang xả)/.exec(x))) { sec = m[1].startsWith('🕸') ? 'gom' : 'xa'; out.push({ h: sec === 'gom' ? '🕸 Gom: ' : '🔻 Xả: ', l: [], j: ', ' }); continue; }
+    if (i > 0 && i < 4 && /^<code>[^<]+<\/code>$/.test(x)) continue; // địa chỉ ví: đã có link Ví
+    if (x.startsWith('🧮 ')) { if (hasV) continue; x = x.replace(' (bot mới bắt đầu ghi)', ''); } if (x.startsWith('• ') && ++cnt > 3) continue;
+    x = x.replace(/^📈 Futures \S+: OI /, '📈 OI ').replace(/\(24h ([^)]+)\)/, '($1)').replace(/, bằng ([\d.,]+%) vốn hoá · funding/, ' = $1 vốn hoá · funding').replace(/(funding [+-]?[\d.]+%) mỗi (\d+ giờ( \(quy ra 8 giờ: [^)]*\))?|kỳ)/, '$1').replace(/ · 1 giờ qua OI [^·]*$/, '')
+      .replace('<b>Dễ bị ép giá:</b>', '<b>Dễ ép giá:</b>').replace(/funding âm sâu, phe short đang quá đông/, 'funding âm sâu').replace(/^🎯 (?:<b>)?(\d+) dấu hiệu dễ bị làm giá(?:<\/b>)?:.*$/, '🎯 <b>$1 dấu hiệu làm giá</b>').replace(/^👥 Tài khoản lớn: (<b>[^<]+<\/b>) long · đám đông: (<b>[^<]+<\/b>) long/, '👥 Ví lớn $1 long · đám đông $2')
+      .replace(' (chưa trừ phí mua quyền)', '').replace(/^🎯 Giá mua theo quyền: /, '🎯 Giá mua ').replace(/^💲 Giá /, '💲 ').replace(/ · khối lượng futures /, ' · KL futures ').replace(/((?:TĂNG|GIẢM) \S+) TRONG 24 GIỜ/, '$1 / 24H').replace(', bằng 0.0% vốn hoá', '').replace(' (0.0% vốn hoá)', '').replace(', bằng khoảng ', ', ');
+    out.push({ h: x, l: null });
+  }
+  const L = out.filter(y => !y.l || y.l.length).map(y => (y.l ? y.h + (y.k ? y.l.slice(-y.k) : y.l).join(y.j) : y.h)), v = [f['Giá'], f.FDV && !/chưa có|⏳/.test(f.FDV) ? 'FDV ' + f.FDV : '', f['KL 24h'] && !/chưa có|⏳/.test(f['KL 24h']) ? 'KL ' + f['KL 24h'] : ''].filter(Boolean);
+  if (v.length && !/chưa có/.test(v[0])) L.push('💲 ' + v.join(' · ')); const e = [net, f.buy, f.tx && `<a href="${f.tx}">TX</a>`].filter(Boolean).join(' · '); if (e) L.push(e); return L.join('\n');
+}
 export function alert(text, value = 0, addr = null, bare = false, later = null, mark = null, o = {}) { // later: các bản đầy đủ hơn, tới đâu sửa tin tới đó; o.slow: bản có thể tới rất muộn; o.kb: nút riêng // gửi cho người đang xét; bare: không kèm nút
-  const u = me(), r = rt(); if (u.paused || (addr && isMuted(addr))) return; if (u.away) { // đang tắt thông báo: chỉ tin MM dồn coin lên sàn mới được gọi dậy, tối đa 6 lần mỗi giờ
+  const u = me(), r = rt(); if (u.paused || (addr && isMuted(addr))) return; if (u.lean && !(addr && u.manual[addr])) { text = lean(text); const g = p => p.then(lean); later = [].concat(later || []).map(g); if (o.slow) o = { ...o, slow: g(o.slow) }; for (const p of [...later, ...(o.slow ? [o.slow] : [])]) p.catch(() => {}); } if (u.away) { // đang tắt thông báo: chỉ tin MM dồn coin lên sàn mới được gọi dậy, tối đa 6 lần mỗi giờ
     missed(u, text, value); if (!o.sos || !sosOn(u)) return; r.sosT = (r.sosT || []).filter(t => now() - t < 36e5); if (r.sosT.length >= 6) return; r.sosT.push(now());
     const up = x => x && '🚨 <b>TIN GẤP</b>\n' + x; r.q.unshift({ text: up(text), value: Infinity, addr: null, bare: true, mark, to: u.id, sos: true, kb: SOS_KB, later: [].concat(later || []).map(p => p.then(up).catch(() => null)), slow: o.slow ? o.slow.then(up).catch(() => null) : null }); return pump(u, r);
   }
@@ -1310,7 +1333,7 @@ export function menu(p = 'main') {
   if (p === 'main') return { t: `<b>🛰 BOT THEO DÕI VÍ</b> ${me().paused ? '⏸ ĐANG TẠM DỪNG' : me().away ? `🔕 ĐANG TẮT THÔNG BÁO\nTắt từ ${clock(me().away.t).slice(0, 5)}, đã giữ lại ${me().away.n} tin` : '🟢 đang chạy'}\n\nĐang theo dõi <b>${ww().size}</b> ví:\n${Object.keys(GRN).map(g => `${GRN[g]}: ${g === 'hl' && S.hlOff ? 'tắt cho cả bot' : me().groups[g] ? cnt(g) : 'tắt'}`).join('\n')}\n\nĐã báo ${me().sent} tin. Gửi tin về: ${me().chat ? esc(me().chat) : 'chat này'}`,
     k: [[me().away ? b('🔔 Tôi online rồi, bật lại thông báo', 'aw:0') : b('🔕 Tắt tất cả thông báo', 'aw:1')], ...(me().away ? [[b(sosOn() ? '🚨 Vẫn gọi dậy khi MM dồn sàn' : '🚨 Gọi dậy khi MM dồn sàn: đang tắt', 'p:so')]] : []), [b('👛 Ví của tôi', 'lv:my:0'), b('➕ Thêm ví', 'ad')], [b('🏆 Xếp hạng ví', 'sl'), b('🌙 Tổng kết', 'dy')], [b('⚙️ Cài đặt', 'p:cd')]] };
   if (p === 'cd') return { t: `<b>⚙️ CÀI ĐẶT</b>\n\n🎚 Số lượng ví: theo bao nhiêu ví mỗi nhóm\n💰 Mức tiền: chỉ báo từ bao nhiêu $\n🔔 Loại tin, ⛓ Mạng: bật tắt từng thứ\n❓ Vì sao không báo: dán link giao dịch để hỏi`,
-    k: [[b('🎚 Số lượng ví', 'p:n'), b('💰 Mức tiền báo', 'p:min')], [b('🔔 Loại tin', 'p:ev'), b('⛓ Mạng', 'p:ch')], [b('🐋 Ví MM', 'p:mm'), b('🏦 Nạp rút sàn', 'p:cx')], [b('🕸 Mạng ví gom', 'p:gm'), b('🌋 MAGMA', 'mg:r')], [b('🎢 Radar làm giá', 'p:rd'), b('🎫 Quyền mua ký quỹ', 'p:op')], [b('⚖️ Mất peg', 'p:pg'), b('🙈 Top coin', 'p:bg')], [b('🛡 Canh hack', 'p:hw'), b('✨ Tính năng', 'p:fx')], [b('🚨 Tin gấp', 'p:so'), b('🕸 Ví cùng chủ', 'lk')], [b('🩺 Tình trạng', 'p:st'), b('❓ Vì sao không báo', 'p:wy')], ...(isOwner() ? [[b('🛡 Bảo mật', 'p:bm')], [b(S.hlOff ? '▶️ Bật lại ví top Hyperliquid (cả bot)' : '⛔ Tắt ví top Hyperliquid (cả bot)', S.hlOff ? 'hx:1' : 'hx:0')], [b(`👥 Người dùng (${users().length})`, 'us'), b('💾 Sao lưu ngay', 'bk')]] : []), [b(me().paused ? '▶️ Theo dõi lại' : '⏸ Ngừng theo dõi hẳn', 'pause')], [b('⬅️ Quay lại', 'p:main')]] };
+    k: [[b('🎚 Số lượng ví', 'p:n'), b('💰 Mức tiền báo', 'p:min')], [b('🔔 Loại tin', 'p:ev'), b('⛓ Mạng', 'p:ch')], [b('🐋 Ví MM', 'p:mm'), b('🏦 Nạp rút sàn', 'p:cx')], [b('🕸 Mạng ví gom', 'p:gm'), b('🌋 MAGMA', 'mg:r')], [b('🎢 Radar làm giá', 'p:rd'), b('🎫 Quyền mua ký quỹ', 'p:op')], [b('⚖️ Mất peg', 'p:pg'), b('🙈 Top coin', 'p:bg')], [b('🛡 Canh hack', 'p:hw'), b('✨ Tính năng', 'p:fx')], [b(`${on(me().lean)} ✂️ Tin gọn`, 'le:t')], [b('🚨 Tin gấp', 'p:so'), b('🕸 Ví cùng chủ', 'lk')], [b('🩺 Tình trạng', 'p:st'), b('❓ Vì sao không báo', 'p:wy')], ...(isOwner() ? [[b('🛡 Bảo mật', 'p:bm')], [b(S.hlOff ? '▶️ Bật lại ví top Hyperliquid (cả bot)' : '⛔ Tắt ví top Hyperliquid (cả bot)', S.hlOff ? 'hx:1' : 'hx:0')], [b(`👥 Người dùng (${users().length})`, 'us'), b('💾 Sao lưu ngay', 'bk')]] : []), [b(me().paused ? '▶️ Theo dõi lại' : '⏸ Ngừng theo dõi hẳn', 'pause')], [b('⬅️ Quay lại', 'p:main')]] };
   if (p === 'bm') return secPage(); if (p === 'sg') return sigPage();
   if (p === 'wy') return { t: WHY_HELP, k: [back] };
   if (p === 'n') return { t: `<b>👛 SỐ LƯỢNG VÍ</b>\n\n${GRN.hl}: <b>${me().n.hl}</b> ví, xếp theo lãi ${{ day: '24h', week: '7 ngày', month: '30 ngày', allTime: 'tất cả' }[me().hlWin]}\n${GRN.dex}: tối đa <b>${me().n.dex}</b> ví (hiện có ${S.lists.dex.length} ví đạt chuẩn)\n${GRN.proj}: <b>${me().n.proj}</b> coin, mỗi coin ${me().perCoin} ví\n\nMuốn số lẻ thì nhắn, ví dụ:\n<code>/soluong hl 150</code>\n<code>/soluong dex 80</code>\n<code>/soluong duan 750</code>\n<code>/soluong moicoin 2</code>`,
@@ -1476,7 +1499,7 @@ const LAD = [0, 10, 50, 100, 500, 1000, 2500, 5000, 10000, 25000, 50000, 100000,
 export function press(d) { // trả về [trang cần vẽ lại, thông báo nhỏ]
   const [c, x, y] = d.split(':'); let r = [null, ''];
   if (c === 'p') { rt().pending = null; return [x, '']; }
-  const wr = pressSos(c, x) || pressCx(c, x) || pressGom(c, x) || pressRd(c, x) || pressOp(c, x) || pressBig(c, x) || pressPeg(c, x) || pressHw(c, x) || pressFx(c, x) || pressMM(c, x) || pressWallet(c, x, y) || pressUsers(c, x); if (wr) return wr;
+  if (c === 'le') { const u = me(); u.lean = !u.lean; save(); return [menu('cd'), u.lean ? 'Tin sẽ ngắn gọn' : 'Tin sẽ đầy đủ']; } const wr = pressSos(c, x) || pressCx(c, x) || pressGom(c, x) || pressRd(c, x) || pressOp(c, x) || pressBig(c, x) || pressPeg(c, x) || pressHw(c, x) || pressFx(c, x) || pressMM(c, x) || pressWallet(c, x, y) || pressUsers(c, x); if (wr) return wr;
   if (c === 'lk') return [linkPage(), ''];
   if (c === 'pa') { me().projAll = !me().projAll; save(); return ['ev', 'Đã lưu']; }
   if (c === 'rs') { const f = rt().resend; rt().resend = null; if (!f) return [null, 'Nút này đã cũ, dán lại link']; f(); return [null, 'Đang gửi lại']; }

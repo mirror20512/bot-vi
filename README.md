@@ -55,3 +55,7 @@ Mỗi phút đo 105 token (stablecoin, coin bọc, coin stake) trên 9 mạng. G
 ## Canh hack (4.4)
 
 Mỗi phút quét mọi coin CoinMarketCap đang xếp hạng (2 lần gọi, khoảng 120 GB nhận về mỗi tháng), hai kênh Telegram công khai (Defimon, ZachXBT), và 5 phút một lần danh sách hack của DefiLlama. Coin rơi từ 30% trong vài phút thì đối chiếu giá DEX, đọc 10 phút giao dịch gần nhất xem có in thêm coin, ví nào xả. Gửi bảng quét im lặng mỗi giờ. Không đọc được X. Chỉnh ở Cài đặt → 🛡 Canh hack, lệnh `/hack`.
+
+## Tin gọn (4.6)
+
+Bật sẵn: tin MM, làm giá, nạp rút sàn, radar, mạng gom và smart money bỏ dòng giải thích và dòng lặp. Tin hack, mất peg và ví tự thêm giữ nguyên. Tắt ở Cài đặt → ✂️ Tin gọn.

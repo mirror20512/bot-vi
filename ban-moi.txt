@@ -1,3 +1,3 @@
-4.5.0
-ffe065506f326271fb822a631516a15172271a0449200f57c0109b7d3c18efe5
-Ẩn HYPE và top 20 coin. Các coin này chỉ báo khi giá giật từ 10% trong 1 giờ, bị hack hoặc mất peg. Altcoin khác vẫn báo đủ. Chỉnh ở Cài đặt, nút 🙈 Top coin.
+4.6.0
+f7d61bf676037538ceb9e02a7735e61bc0b9486d4a94fa199c36b743d9155997
+Tin MM và làm giá ngắn gọn hơn hẳn: bỏ dòng giải thích, bỏ dòng lặp, gộp giá và link còn hai dòng. Muốn bản đầy đủ thì vào Cài đặt, tắt ✂️ Tin gọn.
