@@ -59,3 +59,7 @@ Mỗi phút quét mọi coin CoinMarketCap đang xếp hạng (2 lần gọi, kh
 ## Tin gọn (4.6)
 
 Bật sẵn: tin MM, làm giá, nạp rút sàn, radar, mạng gom và smart money bỏ dòng giải thích và dòng lặp. Tin hack, mất peg và ví tự thêm giữ nguyên. Tắt ở Cài đặt → ✂️ Tin gọn.
+
+## Bản 4.6.1
+
+Khoảng nhớ của canh hack, top coin và peg dài theo nhịp quét (`beat`), vì bot tự giãn nhịp khi gần hết băng thông. Coin bọc nhận theo `WRAP`, nên WLFI, WBT... không bị coi là coin bọc. Tin gấp (giá trị từ 1e12) chen lên đầu hàng chờ.
