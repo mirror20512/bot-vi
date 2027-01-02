@@ -43,3 +43,7 @@ Mỗi 90 giây đọc sự kiện chuyển token của ví nóng 13 sàn trên E
 ## Sổ quyền mua ký quỹ
 
 `S.op` giữ mọi escrow MYSO v3 còn hiệu lực trên 8 mạng (`OPT_ON`). `opSeen` cập nhật theo sự kiện của Router, `opBack` dò ngược 150 ngày, `opTick` 10 phút một lần so giá thị trường với giá mua và hạn. Escrow phải thật sự giữ coin mới được ghi.
+
+## Bỏ qua coin lớn (4.2)
+
+Bật sẵn. Bot không báo BTC, ETH, SOL, BNB, XRP, DOGE, ADA, TRX, HYPE, LINK, AVAX, SUI, LTC, BCH, TON, XLM (kể cả bản bọc, bản stake) ở mọi loại tin. Ví tự thêm tay vẫn báo đủ, USDT/USDC nạp rút sàn vẫn báo. Chỉnh ở Cài đặt → 🙈 Coin lớn, hoặc gõ `/an HYPE`.
