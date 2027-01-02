@@ -31,3 +31,7 @@ Mỗi 90 giây đọc sự kiện chuyển token của ví nóng 13 sàn trên E
 ## Tìm MM
 
 `mfNote`: ví nạp rút từ 3 coin khác nhau, tổng từ $300K trong 7 ngày, không có nhãn và không phải hợp đồng thì nhắn hỏi chủ bot, tối đa 6 ví mỗi ngày.
+
+## Mạng ví gom
+
+`gomPick` 15 phút một lần chọn coin có futures Binance (funding âm, giá biến động) từ danh sách Binance Alpha và CoinMarketCap; `gomRound` đọc mọi lần chuyển của các coin đó, `gomNets` gộp ví chuyển coin cho nhau và tính phần vừa gom vừa còn giữ trong 24 giờ.

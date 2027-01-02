@@ -1,3 +1,3 @@
-3.8.0
-f4cbc14ab1f1d6365316015cc242b313e8b05d961998dbe1f7be9bd2b0ada345
-Thêm 🌋 theo dõi riêng MAGMA: kho coin xuất ra, nạp rút sàn, ví gom, futures. Nạp rút sàn chạy thêm Sui và Tron. 🕵️ Tự tìm ví có thể là MM trên Ethereum, BNB, Base, Arbitrum, Sui, Tron và nhắn hỏi chủ bot.
+3.9.0
+9aa35980d0cca5b5c0ec54cb46f735f73e0e481f7711fc26fa8ffee21be86e22
+Thêm 🕸 Mạng ví gom: soi mọi ví đang gom những coin nóng ở futures, ưu tiên BNB Chain (24 coin), thêm Ethereum, Base, Arbitrum, Optimism, Polygon, Avalanche. Tin có giá, futures, ai gom và gom lúc nào. Gõ /gom để xem.
