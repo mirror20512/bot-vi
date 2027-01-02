@@ -1,3 +1,3 @@
-4.2.1
-425f0e7a1e2f24ce699b3383da1b61c4c7ce777eab15f4d3ffd56636b0c73d15
-Bỏ qua thêm USDT, USDC và coin lớn (BTC, ETH, SOL, BNB, XRP...) ở mọi loại tin, bật sẵn. Ví bạn tự thêm vẫn báo đủ. Chỉnh ở Cài đặt, nút 🙈 Coin lớn, hoặc gõ /an HYPE.
+4.2.2
+b26333db7cee44d78db4e3b2938b5c6f854cab57ac57975ffeb669000155357c
+Chỉ ẩn BTC, ETH, SOL, BNB và USDT, USDC. Mọi altcoin khác báo đủ, kể cả XRP, HYPE, LINK, AVAX, SUI. Chỉnh ở Cài đặt, nút 🙈 Coin lớn.
