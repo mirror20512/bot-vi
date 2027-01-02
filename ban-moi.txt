@@ -1,3 +1,3 @@
-4.5.0
-ffe065506f326271fb822a631516a15172271a0449200f57c0109b7d3c18efe5
-Ẩn HYPE và top 20 coin. Các coin này chỉ báo khi giá giật từ 10% trong 1 giờ, bị hack hoặc mất peg. Altcoin khác vẫn báo đủ. Chỉnh ở Cài đặt, nút 🙈 Top coin.
+4.5.1
+ae3ba77455952c931074783f84793d07666f908b51e5296c3ba5c8ffe6bb0ec9
+Sửa canh hack và top coin: bot tự giãn nhịp vẫn báo, WLFI và WBT giật mạnh không còn bị bỏ sót, nhiều coin cùng rơi thì báo đủ, không gắn nhầm nhãn hack. Tin hack và mất peg được gửi trước mọi tin khác.
