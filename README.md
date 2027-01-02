@@ -35,3 +35,7 @@ Mỗi 90 giây đọc sự kiện chuyển token của ví nóng 13 sàn trên E
 ## Mạng ví gom
 
 `gomPick` 15 phút một lần chọn coin có futures Binance (funding âm, giá biến động) từ danh sách Binance Alpha và CoinMarketCap; `gomRound` đọc mọi lần chuyển của các coin đó, `gomNets` gộp ví chuyển coin cho nhau và tính phần vừa gom vừa còn giữ trong 24 giờ.
+
+## Radar làm giá
+
+`rdTick` 5 phút một lần lấy bảng tăng, giảm, funding của futures Binance (`futAll`, `rdList`). Coin mới lọt bảng thì `rdPrep` tìm contract, đọc ngược tối đa 6 giờ chuyển coin (`gomBack`), rồi `rdText` ghép futures, tỉ lệ long short, mạng ví gom (`gomNets`), ví xả (`gomDump`) và nhật ký MM. `S.act` nhớ mỗi ví từng gom những coin nào.

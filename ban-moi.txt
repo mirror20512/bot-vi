@@ -1,3 +1,3 @@
-3.9.0
-9aa35980d0cca5b5c0ec54cb46f735f73e0e481f7711fc26fa8ffee21be86e22
-Thêm 🕸 Mạng ví gom: soi mọi ví đang gom những coin nóng ở futures, ưu tiên BNB Chain (24 coin), thêm Ethereum, Base, Arbitrum, Optimism, Polygon, Avalanche. Tin có giá, futures, ai gom và gom lúc nào. Gõ /gom để xem.
+4.0.0
+4807ab1a738d005b0012574bafbc506091938a1bae2330aa70d8a911ebed11f4
+Thêm 🎢 Radar làm giá: báo coin tăng mạnh nhất, giảm mạnh nhất và funding bất thường ở futures, kèm ví nào đang gom, ví nào đang xả, tài khoản lớn nghiêng về đâu. Đọc ngược tới 6 giờ trước khi giá chạy. Gõ /top để xem.
