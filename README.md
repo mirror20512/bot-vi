@@ -47,3 +47,7 @@ Mỗi 90 giây đọc sự kiện chuyển token của ví nóng 13 sàn trên E
 ## Bỏ qua coin lớn (4.2)
 
 Bật sẵn. Từ 4.2.3 bot chỉ ẩn đúng BTC, ETH, SOL, BNB, USDT, USDC, DAI. Bản bọc và bản stake (WETH, WBTC, stETH, JitoSOL...) cùng mọi coin khác vẫn báo. Ví tự thêm tay báo đủ. Chỉnh ở Cài đặt → 🙈 Coin lớn, hoặc gõ `/an WETH`.
+
+## Canh mất peg (4.3)
+
+Mỗi phút đo 105 token (stablecoin, coin bọc, coin stake) trên 9 mạng. Giá lấy theo tỉ lệ ngay trong pool DEX (DexScreener), đối chiếu với giá chung DefiLlama. Chỉ báo khi lệch hai lượt liền. Mặc định: stablecoin từ 1%, coin bọc và stake từ 2%. Coin stake so với tỉ lệ bình thường mấy ngày qua. Chỉnh ở Cài đặt → ⚖️ Mất peg. Lệnh: `/peg`, `/peg 0x... ETH`, `/peg xoa 0x...`.
