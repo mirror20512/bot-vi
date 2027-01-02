@@ -46,4 +46,4 @@ Mỗi 90 giây đọc sự kiện chuyển token của ví nóng 13 sàn trên E
 
 ## Bỏ qua coin lớn (4.2)
 
-Bật sẵn. Bot không báo BTC, ETH, SOL, BNB (kể cả bản bọc, bản stake) ở mọi loại tin. Từ 4.2.1 ẩn cả USDT, USDC và stablecoin khác. Ví tự thêm tay vẫn báo đủ; mua bán coin nhỏ bằng stablecoin vẫn báo. Chỉnh ở Cài đặt → 🙈 Coin lớn, hoặc gõ `/an HYPE`.
+Bật sẵn. Từ 4.2.3 bot chỉ ẩn đúng BTC, ETH, SOL, BNB, USDT, USDC, DAI. Bản bọc và bản stake (WETH, WBTC, stETH, JitoSOL...) cùng mọi coin khác vẫn báo. Ví tự thêm tay báo đủ. Chỉnh ở Cài đặt → 🙈 Coin lớn, hoặc gõ `/an WETH`.

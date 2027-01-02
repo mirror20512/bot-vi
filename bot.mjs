@@ -20,7 +20,7 @@ const OWNER_CODE = (ENV.OWNER_CODE || '').trim(); // mật khẩu nhận quyền
 const SHARED = ENV.SHARED_HOST === '1'; // chạy chung máy với trang arbitrage: nhường bớt lượt gọi API dùng chung IP
 const DATA_DIR = ENV.DATA_DIR || './data';
 const FILE = path.join(DATA_DIR, 'state.json');
-export const VERSION = '4.2.2';
+export const VERSION = '4.2.3';
 
 // ---------------------------------------------------------------- tiện ích ---
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -199,11 +199,11 @@ const STABLE = new Set('USDC USDT USDT0 USD₮0 USD₮ DAI USDE USDS FDUSD USD1 
 const NATIVE = new Set('SOL WSOL ETH WETH BNB WBNB POL WPOL WMATIC AVAX WAVAX HYPE WHYPE MNT WMNT S WS BERA WBERA MON WMON PLS WPLS XPL WXPL XDAI WXDAI CELO WBTC CBBTC BTCB'.split(' '));
 const isBase = s => STABLE.has(s.toUpperCase()) || NATIVE.has(s.toUpperCase());
 const LST = /^(st|wst|r|we|ez|cb|rs|w?be|ank|sfrx|os|m|k|wk|st)?(ETH|HYPE|BNB|AVAX|POL|MATIC|MON|S)$/i;
-// Coin lớn: bản bọc và bản stake của ETH, BTC, SOL... cũng tính là chính nó
-const BIG_W = /^(W|ST|WST|R|WE|EZ|CB|RS|WBE|BE|ANK|SFRX|FRX|OS|M|CM|K|WK|T|L|F|SOLV|PUMP|J|JITO|JUP|BN|BB|AS|SLIS|STK|S)(ETH|BTC|SOL|BNB|HYPE|AVAX|TRX)$/;
-export const bigOf = s => { s = String(s || '').replace(/^k(?=[A-Z])/, '').toUpperCase().split('/')[0]; if (STABLE.has(s)) return 'USDT'; s = s.split('.')[0]; if (s === 'BTCB') return 'BTC'; s = s.replace(/^U(?=(BTC|ETH|SOL)$)/, ''); return BIG_W.exec(s)?.[2] || s.replace(/^W(?=(SUI|TON|DOGE|XRP|ADA|LTC|BCH|XLM|LINK)$)/, ''); };
-const BIG_OLD = 'USDT,BTC,ETH,SOL,BNB,XRP,DOGE,ADA,TRX,HYPE,LINK,AVAX,SUI,LTC,BCH,TON,XLM';
-const bigNm = s => (s === 'USDT' ? 'USDT, USDC' : s); // mọi stablecoin tính chung một mục
+// Coin bị ẩn: so đúng tên. Bản bọc, bản stake (WETH, stETH, JitoSOL...) là coin khác, vẫn báo. Chỉ USDT, USDC bản cầu nối mới tính là một
+const BIG_AS = { USDT0: 'USDT', 'USD₮0': 'USDT', 'USD₮': 'USDT', 'USDT.E': 'USDT', 'USDC.E': 'USDC', USDBC: 'USDC' };
+export const bigOf = s => { s = String(s || '').split('/')[0].replace(/^k(?=(PEPE|SHIB|BONK|FLOKI|LUNC|DOGS|NEIRO)$)/, '').toUpperCase(); return BIG_AS[s] || s; };
+const BIG_WAS = ['BTC,ETH,SOL,BNB,XRP,DOGE,ADA,TRX,HYPE,LINK,AVAX,SUI,LTC,BCH,TON,XLM', 'USDT,BTC,ETH,SOL,BNB,XRP,DOGE,ADA,TRX,HYPE,LINK,AVAX,SUI,LTC,BCH,TON,XLM', 'USDT,BTC,ETH,SOL,BNB'];
+const bigUp = (l, st) => (BIG_WAS.includes(l.join()) ? [...USER.big] : !st || l.includes('USDT') ? [...new Set(['USDT', 'USDC', 'DAI', ...l])] : l); // danh sách từ 4.2.0 đến 4.2.2: gốc thì thay, đã tự chỉnh thì giữ
 export const isOff = (sym, u = me()) => !!u.noBig && u.big.includes(bigOf(sym)); // người này đang ẩn coin này
 const T_WRAP = '0xe1fffcc4923d04b559f4d29a8bfc6cda04eb5b0d3c460751c2402c5c5cc9109c', T_UNWRAP = '0x7fcf532c15f0a6db0bd6d0e038bea71d30d808c7d98cb3bf7268a95bf5081b65';
 const T_TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
@@ -215,7 +215,7 @@ const SEL_UNSTAKE = new Set(['0x2e1a7d4d', '0x2e17de78', '0x69328dec', '0xe9fad8
 export const USER = {
   chat: null, paused: false, n: { hl: 100, dex: 100, proj: 200 }, perCoin: 3, hlWin: 'month', hideMM: true,
   min: { hl: 100000, smart: 10000, proj: 50000, mm: 10000, manual: 10, cx: 500000, mag: 100000, gom: 50000 },
-  groups: { hl: true, dex: true, proj: true, founder: true, mm: true, manual: true }, projAll: false, mmAll: false, mmFlow: true, mmFut: true, mmOpt: true, cx: true, gom: true, rdU: true, rdD: true, rdF: true, rdP: 30, noBig: true, bigSt: true, big: ['USDT', 'BTC', 'ETH', 'SOL', 'BNB'],
+  groups: { hl: true, dex: true, proj: true, founder: true, mm: true, manual: true }, projAll: false, mmAll: false, mmFlow: true, mmFut: true, mmOpt: true, cx: true, gom: true, rdU: true, rdD: true, rdF: true, rdP: 30, noBig: true, bigV: 2, big: ['BTC', 'ETH', 'SOL', 'BNB', 'USDT', 'USDC', 'DAI'],
   events: { perp: true, buy: true, sell: true, swap: true, transfer: true, cex: true, lp: true, opt: true, stake: true, ledger: true },
   chainsOff: [], manual: {}, hidden: {}, muted: {}, cfg: {}, sent: 0,
 };
@@ -242,8 +242,7 @@ export function migrate() { // bản cũ chỉ có một người dùng -> chuy�
   if (Array.isArray(S.lists.hl)) { S.lists.hl = {}; S.ts.hl = 0; }
   for (const u of users()) {
     u.addAt ||= Object.fromEntries(Object.keys(u.manual || {}).map(a => [a, 1])); // ví có từ trước: không rõ lúc thêm
-    if (u.big && !u.bigSt) { u.bigSt = true; if (!u.big.includes('USDT')) u.big.unshift('USDT'); } // 4.2.1: ẩn thêm stablecoin, chỉ thêm một lần
-    if (u.big?.join() === BIG_OLD) u.big = [...USER.big]; // 4.2.2: danh sách gốc cũ ẩn cả altcoin lớn; ai đã tự chỉnh thì giữ nguyên
+    if (u.big && !(u.bigV >= 2)) { u.big = bigUp(u.big, u.bigSt); u.bigV = 2; delete u.bigSt; }
     for (const k in USER) if (u[k] === undefined) u[k] = structuredClone(USER[k]);
     if (u.events.lp === undefined) { u.events.lp = u.events.stake; for (const a in u.cfg) if (u.cfg[a].ev?.stake !== undefined) u.cfg[a].ev.lp = u.cfg[a].ev.stake; } // tin LP tách ra từ tin staking: giữ nguyên lựa chọn cũ
     for (const k of ['min', 'groups', 'events']) for (const j in USER[k]) if (u[k][j] === undefined) u[k][j] = USER[k][j];
@@ -949,7 +948,7 @@ export class Scanner {
     const t = focus.t, hot = !evOn(w, ev) && d.mm?.hot && mmOnly(w) && cfg(w.a).ev?.[ev] === undefined && mmQuota(this.ck + t); // coin vừa có quyền mua hoặc LP của MM: theo tiếp đường đi
     const ok = evOn(w, ev) && !(ev === 'cex' && !outs.length && quiet(w) && cfg(w.a).ev?.cex === undefined); // dự án rút coin từ sàn về: không phải tin bán
     if (!isMine(w) && me().noBig) { // ví tự thêm tay vẫn báo đủ
-      const A = (d.opt || d.lpm ? [focus] : ev === 'stake' ? (outs.length ? (ins.some(x => x.peer === ZERO) ? outs : ins.length ? ins : outs) : ins) : [...outs, ...ins]), B = A.filter(x => !STABLE.has(x.sym.toUpperCase())), L = B.length ? B : A;
+      const A = (d.opt || d.lpm ? [focus] : [...outs, ...ins]), B = A.filter(x => !STABLE.has(x.sym.toUpperCase())), L = B.length ? B : A;
       if (L.length && L.every(x => isOff(x.sym))) return d.dry ? { ev, ok: false, big: bigOf(L[0].sym) } : undefined;
     }
     if (d.dry) return { ev, ok: ok || !!hot };
@@ -2375,10 +2374,10 @@ function pressRd(c, x) { if (c !== 'rd') return null; const u = me(); if (x === 
 // ------ bỏ qua coin lớn: không báo BTC, ETH, SOL... trừ ví tự thêm tay ---
 const BIG_OK = /^[A-Z0-9]{1,15}$/;
 export function bigPage(pre = '') {
-  const u = me(); return { t: `${pre}<b>🙈 BỎ QUA COIN LỚN</b>\n\n${u.noBig ? '✅ Đang bỏ qua' : '⬜ Đang tắt, coin nào cũng báo'}\n${u.big.length ? `<b>${u.big.map(s => esc(bigNm(s))).join(', ')}</b>` : '(danh sách đang trống)'}\n\nKhông báo các coin này ở mọi loại tin: ví smart money, ví MM, Hyperliquid, nạp rút sàn, mạng gom, radar, tổng kết ngày. Bản bọc và bản stake như WETH, stETH, cbBTC, JitoSOL cũng tính.\n\n<b>Vẫn báo:</b>\n👛 ví bạn tự thêm tay, đủ mọi coin\n🪙 mọi altcoin không có trong danh sách trên, kể cả khi mua bán bằng USDT, USDC, ETH, SOL, BNB\n\nBấm vào một coin để báo lại. Thêm coin khác: gõ <code>/an PEPE</code>`,
-    k: [[btn(`${on(u.noBig)} Bỏ qua coin lớn`, 'bg:t')], ...Array.from({ length: Math.ceil(Math.min(u.big.length, 40) / 4) }, (_, i) => u.big.slice(0, 40).slice(i * 4, i * 4 + 4).map(s => btn('❌ ' + bigNm(s), 'bg:' + s))), [btn('↩️ Về danh sách gốc', 'bg:-')], [btn('⬅️ Quay lại', 'p:cd')]] };
+  const u = me(); return { t: `${pre}<b>🙈 BỎ QUA COIN LỚN</b>\n\n${u.noBig ? '✅ Đang bỏ qua' : '⬜ Đang tắt, coin nào cũng báo'}\n${u.big.length ? `<b>${u.big.map(esc).join(', ')}</b>` : '(danh sách đang trống)'}\n\nKhông báo các coin này ở mọi loại tin: ví smart money, ví MM, Hyperliquid, nạp rút sàn, mạng gom, radar, tổng kết ngày. Chỉ ẩn đúng tên trong danh sách.\n\n<b>Vẫn báo:</b>\n👛 ví bạn tự thêm tay, đủ mọi coin\n🪙 mọi coin khác, kể cả khi mua bán bằng coin đang ẩn\n🔁 bản bọc và bản stake như WETH, WBTC, stETH, JitoSOL (muốn ẩn thì gõ <code>/an WETH</code>)\n\nBấm vào một coin để báo lại. Thêm coin khác: gõ <code>/an PEPE</code>`,
+    k: [[btn(`${on(u.noBig)} Bỏ qua coin lớn`, 'bg:t')], ...Array.from({ length: Math.ceil(Math.min(u.big.length, 40) / 4) }, (_, i) => u.big.slice(0, 40).slice(i * 4, i * 4 + 4).map(s => btn('❌ ' + s, 'bg:' + s))), [btn('↩️ Về danh sách gốc', 'bg:-')], [btn('⬅️ Quay lại', 'p:cd')]] };
 }
-function bigFlip(s) { const u = me(), b = bigOf(s); if (!BIG_OK.test(b)) return ''; if (u.big.includes(b)) { u.big = u.big.filter(x => x !== b); save(); return `🔔 Sẽ báo lại <b>${bigNm(b)}</b>.`; } if (u.big.length >= 100) return ''; u.big = [...u.big, b]; u.noBig = true; save(); return `🙈 Đã bỏ qua <b>${bigNm(b)}</b>.`; }
+function bigFlip(s) { const u = me(), b = bigOf(s); if (!BIG_OK.test(b)) return ''; if (u.big.includes(b)) { u.big = u.big.filter(x => x !== b); save(); return `🔔 Sẽ báo lại <b>${b}</b>.`; } if (u.big.length >= 100) return ''; u.big = [...u.big, b]; u.noBig = true; save(); return `🙈 Đã bỏ qua <b>${b}</b>.`; }
 export function bigCommand(text) { const l = text.trim().split(/[\s,]+/).filter(Boolean).slice(0, 20); if (!l.length) return bigPage(); return bigPage(l.map(s => bigFlip(s) || `⚠️ Không nhận được "${esc(s.slice(0, 20))}".`).join('\n') + '\n\n'); }
 function pressBig(c, x) { if (c !== 'bg') return null; const u = me(); if (x === 't') u.noBig = !u.noBig; else if (x === '-') u.big = [...USER.big]; else if (u.big.includes(x)) bigFlip(x); save(); return [bigPage(), 'Đã lưu']; }
 
@@ -2460,7 +2459,7 @@ export async function explain(text) {
     if (!d) y.push(g.r || 'Không có coin có giá nào ra hoặc vào ví này. Thường là token rác hoặc coin chưa có giá.');
     else if (w) {
       const m = minFor(w, 'evm'); if (d.value < m) y.push(`Giao dịch trị giá <b>${usd(d.value)}</b>, thấp hơn mức báo <b>${usd(m)}</b> của ví này.`);
-      dry = await f.sc.report(w, d.tx, d.ins, d.outs, d.value, d.nft, d.own, h, { ...d, dry: true }); if (!dry) y.push('Loại giao dịch bot cố ý bỏ qua, như đổi ETH sang WETH.'); else if (dry.big) y.push(`Bạn đang ẩn coin lớn <b>${esc(bigNm(dry.big))}</b>. Mở lại ở ⚙️ Cài đặt → 🙈 Coin lớn, hoặc gõ /an ${esc(dry.big)}.`); else if (!dry.ok) y.push(quiet(w) && !PROJ_EV.has(dry.ev) || quiet(w) && dry.ev === 'cex' ? 'Ví dự án chỉ báo khi nạp lên sàn hoặc bán ra. Muốn nhận hết thì bật trong 🔔 Loại tin.' : `Loại tin "<b>${esc(EVN[dry.ev] || dry.ev)}</b>" đang tắt.`);
+      dry = await f.sc.report(w, d.tx, d.ins, d.outs, d.value, d.nft, d.own, h, { ...d, dry: true }); if (!dry) y.push('Loại giao dịch bot cố ý bỏ qua, như đổi ETH sang WETH.'); else if (dry.big) y.push(`Bạn đang ẩn coin lớn <b>${esc(dry.big)}</b>. Mở lại ở ⚙️ Cài đặt → 🙈 Coin lớn, hoặc gõ /an ${esc(dry.big)}.`); else if (!dry.ok) y.push(quiet(w) && !PROJ_EV.has(dry.ev) || quiet(w) && dry.ev === 'cex' ? 'Ví dự án chỉ báo khi nạp lên sàn hoặc bán ra. Muốn nhận hết thì bật trong 🔔 Loại tin.' : `Loại tin "<b>${esc(EVN[dry.ev] || dry.ev)}</b>" đang tắt.`);
     }
     if (!y.length) {
       if (f.at && now() - f.at < 180000) y.push('Giao dịch mới quá, chờ thêm một hai phút.'); else if (f.at && f.at < BOOT) y.push(`Giao dịch có trước lúc bot khởi động lại (${when(BOOT)}). Nếu bạn không nhận được tin thì lúc đó bot đang nghỉ hoặc đã bỏ sót.`);
@@ -2491,7 +2490,7 @@ function cleanUser(x, id) { // chỉ nhận đúng các mục đã biết, đún
   const u = structuredClone(USER); if (!plainObj(x)) return u; u.name = cleanLabel(x.name) || 'Người dùng ' + id;
   for (const k in USER) { const d = USER[k], v = x[k]; if (typeof d === 'boolean' && typeof v === 'boolean') u[k] = v; else if (typeof d === 'number') u[k] = num1(v, d); }
   for (const k of ['n', 'min', 'groups', 'events']) for (const j in USER[k]) { const v = x[k]?.[j]; if (typeof v === typeof USER[k][j]) u[k][j] = typeof v === 'number' ? num1(v, USER[k][j]) : v; }
-  if (Array.isArray(x.big)) u.big = [...new Set(x.big.filter(s => typeof s === 'string' && BIG_OK.test(s)).concat(x.bigSt ? [] : 'USDT'))].slice(0, 100); if (['day', 'week', 'month', 'allTime'].includes(x.hlWin)) u.hlWin = x.hlWin; if (Array.isArray(x.chainsOff)) u.chainsOff = x.chainsOff.filter(c => c === 'hl' || Object.hasOwn(CHAINS, c));
+  if (Array.isArray(x.big)) { const l = [...new Set(x.big.filter(s => typeof s === 'string' && BIG_OK.test(s)))]; u.big = (x.bigV >= 2 ? l : bigUp(l, x.bigSt)).slice(0, 100); } u.bigV = 2; if (['day', 'week', 'month', 'allTime'].includes(x.hlWin)) u.hlWin = x.hlWin; if (Array.isArray(x.chainsOff)) u.chainsOff = x.chainsOff.filter(c => c === 'hl' || Object.hasOwn(CHAINS, c));
   for (const a in plainObj(x.manual) ? x.manual : {}) if (isWal(a)) u.manual[lc(a)] = cleanLabel(x.manual[a]) || short(a); for (const k of ['hidden', 'muted']) for (const a in plainObj(x[k]) ? x[k] : {}) if (isWal(a)) u[k][lc(a)] = num1(+x[k][a], 1) || 1;
   for (const a in plainObj(x.cfg) ? x.cfg : {}) if (isWal(a) && plainObj(x.cfg[a])) { const g = x.cfg[a], o = {}; if (typeof g.name === 'string') o.name = cleanLabel(g.name); if (Number.isFinite(g.min) && g.min >= 0) o.min = g.min; if (g.fav) o.fav = true; if (Array.isArray(g.off)) o.off = g.off.filter(c => c === 'hl' || Object.hasOwn(CHAINS, c)); if (plainObj(g.ev)) o.ev = Object.fromEntries(Object.entries(g.ev).filter(([k, v]) => k in USER.events && typeof v === 'boolean')); u.cfg[lc(a)] = o; }
   if (typeof x.sos?.m === 'boolean') u.sos = { m: x.sos.m };
